@@ -1,4 +1,6 @@
 import argparse
+from scripts.runtime_log import setup, attach
+setup()
 
 from vnpy.event import EventEngine
 from vnpy.trader.constant import Currency
@@ -36,6 +38,7 @@ def main():
 
     qapp = create_qapp()
     event_engine = EventEngine()
+    attach(event_engine)
     main_engine = MainEngine(event_engine)
     if args.nvda_paper:
         from fcntl import LOCK_EX, LOCK_NB, flock

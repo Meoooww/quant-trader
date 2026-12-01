@@ -1,5 +1,10 @@
+from scripts.runtime_log import setup
+import logging
+
 from datetime import datetime
 from time import monotonic
+from copy import copy
+from math import isfinite
 
 from futu import AuType, KLType, ModifyOrderOp, SubType, TrdEnv
 from vnpy.event import Event
@@ -9,6 +14,13 @@ from vnpy_futu.futu_gateway import STATUS_FUTU2VT
 from vnpy_ctastrategy import APP_NAME
 
 from strategies.nvda_opening_range import BOOK, GATEWAY, NAME, NY
+
+class SdkErrors(logging.Handler):
+    def emit(self, record):
+        setup().handle(record)
+
+logging.getLogger("FTFileLog").addHandler(SdkErrors(logging.WARNING))
+
 
 
 class NvdaPaperGateway(FutuGateway):
@@ -34,23 +46,53 @@ class NvdaPaperGateway(FutuGateway):
         if ret:
             self.write_log(f"NVDA 行情订阅失败：{msg}")
 
+    def process_quote(self, data):
+        for _, row in data.iterrows():
+            if row["code"] != "US.NVDA":
+                continue
+            try:
+                stamp = datetime.fromisoformat(f"{row['data_date']} {row['data_time']}").replace(tzinfo=NY)
+                tick = self.get_tick(row["code"])
+                tick.datetime = stamp
+                for target, source in (("last_price", "last_price"), ("open_price", "open_price"),
+                                       ("high_price", "high_price"), ("low_price", "low_price"),
+                                       ("pre_close", "prev_close_price"), ("volume", "volume")):
+                    setattr(tick, target, float(row[source]))
+                self.quote_stamp = stamp
+                self.quote_received = monotonic()
+                self.on_tick(copy(tick))
+            except (ValueError, KeyError, TypeError) as exc:
+                self.diagnostic(f"QUOTE_REJECT {exc}")
+
+    def diagnostic(self, message):
+        now = monotonic()
+        if message != getattr(self, "_diagnostic", "") or now-getattr(self, "_diagnostic_at", 0) >= 60:
+            self._diagnostic, self._diagnostic_at = message, now
+            self.write_log(message)
+
     def process_orderbook(self, data):
-        if data["code"] != "US.NVDA" or not data["Bid"] or not data["Ask"]:
+        if data.get("code") != "US.NVDA":
             return
-        # The parent tick combines book and quote timestamps. Use the book's own times.
-        now = datetime.now(NY)
         try:
-            stamps = [datetime.fromisoformat(data[key]).replace(tzinfo=NY)
-                      for key in ("svr_recv_time_bid", "svr_recv_time_ask")]
-        except (KeyError, ValueError, TypeError):
+            bid, ask = float(data["Bid"][0][0]), float(data["Ask"][0][0])
+            if not all(isfinite(x) for x in (bid, ask)) or not 0 < bid <= ask:
+                raise ValueError("invalid bid/ask")
+        except (KeyError, IndexError, TypeError, ValueError) as exc:
+            self.diagnostic(f"BOOK_REJECT {exc}")
             return
-        ages = [(now-s).total_seconds() for s in stamps]
-        if min(ages) < -1 or max(ages) > 5:
+        # US book server timestamps may be empty. Require a fresh US quote,
+        # and use local book reception time, never pretend it is exchange time.
+        now = monotonic()
+        stamp = getattr(self, "quote_stamp", None)
+        quote_age = (datetime.now(NY)-stamp).total_seconds() if stamp else float("inf")
+        if not -1 <= quote_age <= 5 or now-getattr(self, "quote_received", 0) > 5:
+            self.diagnostic("BOOK_WAIT fresh US quote required (<=5s)")
             return
-        bid, ask = data["Bid"][0][0], data["Ask"][0][0]
-        self.event_engine.put(Event(BOOK, (bid, ask, monotonic()-max(0, max(ages)))))
-        if min(len(data["Bid"]), len(data["Ask"])) >= 5:
-            super().process_orderbook(data)
+        self.diagnostic("BOOK_OK US quote + local book reception; exchange book age unavailable")
+        self.event_engine.put(Event(BOOK, (bid, ask, now)))
+        tick = self.get_tick(data["code"])
+        tick.bid_price_1, tick.ask_price_1 = bid, ask
+        self.on_tick(copy(tick))
 
     @staticmethod
     def records(response):

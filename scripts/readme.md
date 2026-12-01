@@ -27,3 +27,22 @@ cd /Users/a1-6/Documents/workplace/invest/quant-trader
 4. 「功能 → CTA策略」选择 `NvdaOpeningRangeStrategy`，实例名填 `NVDA_ORB`，合约填 `NVDA.SMART`。添加、初始化后，点击「启动」。打开窗口不会自动交易。已有实例直接初始化、启动即可。
 
 策略代码在 [nvda_opening_range.py](../strategies/nvda_opening_range.py)。专用网关锁定 US / SIMULATE。程序运行时处理行情和本地止损，请保持窗口及 OpenD 在线。买单超过 60 秒或达到入场截止时间会申请撤销，确认未成交后当天停止开仓。策略状态保存在 vn.py 配置目录的 `nvda_orb_20261130.json`。重启沿用已成交记录和订单号；如显示 `buy_intent` 或 `sell_intent`，代表上次发送结果不确定，先核对券商订单和持仓，程序会暂停发单。
+
+## 全局运行日志与 2026-12-01 修复
+
+全局日志位于 `/Users/a1-6/Documents/workplace/invest/quant-trader/logs/runtime.log`，
+按天轮转，保留 14 份；包含 vn.py/CTA 日志、委托/成交/持仓事件、SDK 警告与错误、
+每分钟事件循环心跳与策略健康状态、未捕获异常。仅从新启动的 UI 开始收集，不能补齐旧记录。
+策略启动即保存状态；报价无效和等待条件也会记录。日志不提交 Git。
+
+本次修复限于 quant-trader 的专用模拟网关：
+- 美股报价支持带毫秒的时间并使用纽约时区。
+- 不再要求美股盘口携带仅港股支持的服务器时间。使用本地盘口接收时刻，同时要求 5 秒内的有效美股报价；这不等于已验证交易所盘口延迟。
+- 不存在报价时不发单，状态可从 BOOK_WAIT / HEALTH 日志判断。
+- 修改后需要完整退出旧 vn.py，再重新启动、连接、初始化和启动策略，日期限制不变。
+
+可用如下命令避免运行期间的空闲休眠（不改变系统电源设置）：
+```bash
+cd /Users/a1-6/Documents/workplace/invest/quant-trader
+caffeinate -i ../.venv/bin/python -m scripts.run_ui --nvda-paper
+```

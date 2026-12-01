@@ -69,7 +69,8 @@ class NvdaOpeningRangeStrategy(CtaTemplate):
         self.path = get_file_path("nvda_orb_20261130.json")
         self.state = json.loads(self.path.read_text()) if self.path.exists() else dict(
             stage="flat", lower=0, upper=0, reason="", day="", oid="", sent=0)
-        self.restore()
+        self.save()
+        self.last_health = 0
         self.bid = self.ask = self.book_time = self.last_poll = self.last_bars = 0
         self.boundary = self.cancel_at = None
         self.exit_reason = self.reason if self.stage == "selling" else ""
@@ -167,7 +168,12 @@ class NvdaOpeningRangeStrategy(CtaTemplate):
         if not self.enabled or not self.trading:
             return
         try:
-            self.step(datetime.now(NY))
+            now = datetime.now(NY)
+            if monotonic()-self.last_health >= 60:
+                self.last_health = monotonic()
+                self.write_log(f"HEALTH stage={self.stage} pos={self.pos} entry_window={entry_window(now)} "
+                               f"book_fresh={self.fresh()} bid={self.bid} ask={self.ask} reason={self.reason}")
+            self.step(now)
         except Exception as exc:
             # Custom event handlers run on the shared event thread.
             self.write_log(f"状态 {self.stage}，本次检查失败：{exc}")
@@ -211,6 +217,7 @@ class NvdaOpeningRangeStrategy(CtaTemplate):
         self.last_bars = monotonic()
         result = levels_and_close(self.gw.minutes(), now)
         if not result:
+            self.reason = "等待完整分钟线"
             return
         low, high, close = result
         if self.stage == "long":
@@ -220,6 +227,7 @@ class NvdaOpeningRangeStrategy(CtaTemplate):
                 self.submit(False, self.exit_reason, now)
         else:
             if not self.fresh():
+                self.reason = "等待新鲜盘口"
                 return
             self.boundary = boundary
             self.save(stage="flat", lower=low, upper=high, day=day)
