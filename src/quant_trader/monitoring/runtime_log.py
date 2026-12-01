@@ -6,7 +6,7 @@ import sys
 import threading
 import time
 
-LOG_DIR = Path(__file__).resolve().parents[1] / "logs"
+LOG_DIR = Path(__file__).resolve().parents[3] / "logs"
 
 
 def setup():

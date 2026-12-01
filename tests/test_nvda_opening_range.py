@@ -7,7 +7,7 @@ from unittest.mock import Mock, patch
 
 from vnpy.event import Event
 from vnpy.trader.constant import Status
-from strategies import nvda_opening_range as orb
+from quant_trader.strategies import nvda_opening_range as orb
 
 
 class OpeningRangeTest(unittest.TestCase):

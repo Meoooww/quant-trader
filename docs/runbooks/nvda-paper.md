@@ -20,13 +20,13 @@
 ```bash
 cd /Users/a1-6/Documents/workplace/invest/quant-trader
 ../.venv/bin/python -m pip install vnpy_sqlite
-../.venv/bin/python -m scripts.run_ui --nvda-paper
+PYTHONPATH=src ../.venv/bin/python -m quant_trader --nvda-paper
 ```
 
 3. 「系统 → 连接FUTU_PAPER」连接 OpenD，等待日志显示合约查询成功。
 4. 「功能 → CTA策略」选择 `NvdaOpeningRangeStrategy`，实例名填 `NVDA_ORB`，合约填 `NVDA.SMART`。添加、初始化后，点击「启动」。打开窗口不会自动交易。已有实例直接初始化、启动即可。
 
-策略代码在 [nvda_opening_range.py](../strategies/nvda_opening_range.py)。专用网关锁定 US / SIMULATE。程序运行时处理行情和本地止损，请保持窗口及 OpenD 在线。买单超过 60 秒或达到入场截止时间会申请撤销，确认未成交后当天停止开仓。策略状态保存在 vn.py 配置目录的 `nvda_orb_20261130.json`。重启沿用已成交记录和订单号；如显示 `buy_intent` 或 `sell_intent`，代表上次发送结果不确定，先核对券商订单和持仓，程序会暂停发单。
+策略代码在 [nvda_opening_range.py](../../src/quant_trader/strategies/nvda_opening_range.py)。专用网关锁定 US / SIMULATE。程序运行时处理行情和本地止损，请保持窗口及 OpenD 在线。买单超过 60 秒或达到入场截止时间会申请撤销，确认未成交后当天停止开仓。策略状态保存在 vn.py 配置目录的 `nvda_orb_20261130.json`。重启沿用已成交记录和订单号；如显示 `buy_intent` 或 `sell_intent`，代表上次发送结果不确定，先核对券商订单和持仓，程序会暂停发单。
 
 ## 全局运行日志与 2026-12-01 修复
 
@@ -44,5 +44,5 @@ cd /Users/a1-6/Documents/workplace/invest/quant-trader
 可用如下命令避免运行期间的空闲休眠（不改变系统电源设置）：
 ```bash
 cd /Users/a1-6/Documents/workplace/invest/quant-trader
-caffeinate -i ../.venv/bin/python -m scripts.run_ui --nvda-paper
+PYTHONPATH=src caffeinate -i ../.venv/bin/python -m quant_trader --nvda-paper
 ```

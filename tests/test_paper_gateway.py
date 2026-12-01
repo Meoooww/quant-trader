@@ -7,11 +7,11 @@ from unittest import TestCase
 from unittest.mock import Mock, patch
 import pandas as pd
 
-from scripts import runtime_log
+from quant_trader.monitoring import runtime_log
 
 # SDK logging defaults outside workspace; tests do not connect to OpenD.
 with patch.object(logging.handlers, "TimedRotatingFileHandler", return_value=logging.NullHandler()):
-    from scripts.nvda_paper_gateway import NvdaPaperGateway, NY
+    from quant_trader.gateways.futu.paper_gateway import NvdaPaperGateway, NY
 from vnpy.event import Event
 from vnpy.trader.event import EVENT_LOG
 

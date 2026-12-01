@@ -162,4 +162,7 @@ cython_debug/
 
 
 /logs/
+/configs/local/
+*.p8
+*.p12
 

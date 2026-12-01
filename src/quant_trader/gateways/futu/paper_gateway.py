@@ -1,4 +1,4 @@
-from scripts.runtime_log import setup
+from quant_trader.monitoring.runtime_log import setup
 import logging
 
 from datetime import datetime
@@ -13,7 +13,7 @@ from vnpy_futu import FutuGateway
 from vnpy_futu.futu_gateway import STATUS_FUTU2VT
 from vnpy_ctastrategy import APP_NAME
 
-from strategies.nvda_opening_range import BOOK, GATEWAY, NAME, NY
+from quant_trader.strategies.nvda_opening_range import BOOK, GATEWAY, NAME, NY
 
 class SdkErrors(logging.Handler):
     def emit(self, record):
