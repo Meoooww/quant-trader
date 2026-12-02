@@ -14,8 +14,7 @@ Python 包采用源码可编辑安装。运行日志继续写入仓库根目录 
 
 | 位置 | 职责 |
 | --- | --- |
-| `src/quant_trader/notifications/` | 订阅订单事件、生成通知、去重、待发存储、重试；`channels/` 放 Pushover 和 APNs |
-| `clients/watch/` | watchOS 工程，与后端共用本仓库 |
+| `src/quant_trader/notifications/` | 订阅订单事件、生成通知、去重、待发存储、重试；`channels/` 放 Pushover |
 | `src/quant_trader/execution/` | 跨策略执行协调、订单核对等新增业务规则 |
 | `src/quant_trader/risk/` | 下单前限制与暂停交易规则 |
 | `src/quant_trader/portfolio/` | 组合目标和资金分配 |

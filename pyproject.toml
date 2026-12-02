@@ -10,6 +10,9 @@ readme = "README.md"
 requires-python = ">=3.12"
 dependencies = ["vnpy", "vnpy_futu", "vnpy_ctastrategy", "vnpy_sqlite", "futu-api", "pandas"]
 
+[project.optional-dependencies]
+notifications = ["requests>=2.32,<3"]
+
 [project.scripts]
 quant-trader = "quant_trader.cli:main"
 

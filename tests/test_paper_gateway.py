@@ -14,6 +14,13 @@ with patch.object(logging.handlers, "TimedRotatingFileHandler", return_value=log
     from quant_trader.gateways.futu.paper_gateway import NvdaPaperGateway, NY
 from vnpy.event import Event
 from vnpy.trader.event import EVENT_LOG
+from vnpy.trader.constant import Direction, Exchange, OrderType
+from vnpy.trader.object import OrderRequest
+from quant_trader.notifications.models import EVENT_SUBMIT_FAILED
+from vnpy_ctastrategy import APP_NAME
+from futu import OrderType as FutuOrderType, TrdSide
+from futu import TrdEnv
+from quant_trader.strategies.nvda_test import NAME
 
 
 class GatewayTest(TestCase):
@@ -57,3 +64,46 @@ class GatewayTest(TestCase):
             for h in logger.handlers[:]:
                 h.close()
                 logger.removeHandler(h)
+
+    def test_blocked_submission_emits_failure_without_sending(self):
+        request = OrderRequest(symbol="NVDA", exchange=Exchange.SMART, direction=Direction.LONG,
+                               type=OrderType.LIMIT, volume=2, price=150, reference="test")
+        self.gateway.write_log = Mock()
+        self.assertEqual(self.gateway.send_order(request), "")
+        events = [call.args[0] for call in self.gateway.event_engine.put.call_args_list]
+        failures = [event for event in events if event.type == EVENT_SUBMIT_FAILED]
+        self.assertEqual(len(failures), 1)
+        self.assertIn("未提交券商", failures[0].data["reason"])
+
+    def test_empty_order_id_emits_failure_and_preserves_return(self):
+        self.gateway.env = TrdEnv.SIMULATE
+        request = OrderRequest(symbol="NVDA", exchange=Exchange.SMART, direction=Direction.LONG,
+                               type=OrderType.MARKET, volume=1, price=150, reference=f"{APP_NAME}_{NAME}")
+        self.gateway.trade_ctx = Mock()
+        self.gateway.trade_ctx.place_order.return_value = (0, pd.DataFrame())
+        self.assertEqual(self.gateway.send_order(request), "")
+        events = [call.args[0] for call in self.gateway.event_engine.put.call_args_list]
+        self.assertEqual(sum(event.type == EVENT_SUBMIT_FAILED for event in events), 1)
+
+    def test_submission_exception_remains_uncertain_and_is_reraised(self):
+        self.gateway.env = TrdEnv.SIMULATE
+        request = OrderRequest(symbol="NVDA", exchange=Exchange.SMART, direction=Direction.LONG,
+                               type=OrderType.MARKET, volume=1, price=150, reference=f"{APP_NAME}_{NAME}")
+        self.gateway.trade_ctx = Mock()
+        self.gateway.trade_ctx.place_order.side_effect = TimeoutError
+        with self.assertRaises(TimeoutError):
+            self.gateway.send_order(request)
+        events = [call.args[0] for call in self.gateway.event_engine.put.call_args_list]
+        failure = next(event for event in events if event.type == EVENT_SUBMIT_FAILED)
+        self.assertIn("结果不确定", failure.data["reason"])
+
+    def test_market_order_type_at_broker_boundary(self):
+        self.gateway.trade_ctx = Mock()
+        self.gateway.trade_ctx.place_order.return_value = (0, pd.DataFrame([{"order_id": "42"}]))
+        for direction, side in [(Direction.LONG, TrdSide.BUY), (Direction.SHORT, TrdSide.SELL)]:
+            req = OrderRequest(symbol="NVDA", exchange=Exchange.SMART, direction=direction,
+                               type=OrderType.MARKET, volume=1, reference=f"{APP_NAME}_{NAME}")
+            self.assertEqual(self.gateway.send_order(req), "FUTU_PAPER.42")
+            self.gateway.trade_ctx.place_order.assert_called_with(
+                price=0, qty=1, code="US.NVDA", trd_side=side, order_type=FutuOrderType.MARKET,
+                trd_env=TrdEnv.SIMULATE)

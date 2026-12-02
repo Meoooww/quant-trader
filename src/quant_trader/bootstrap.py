@@ -20,7 +20,7 @@ def add_longbridge(main_engine):
 
         lb_gw.after_connect = subscribe
 
-def run_ui(nvda_paper=False, preview=False):
+def run_ui(nvda_paper=False, preview=False, notification_config=None):
     if nvda_paper:
         from vnpy.trader.database import get_database
         try:
@@ -37,7 +37,7 @@ def run_ui(nvda_paper=False, preview=False):
         from vnpy.trader.utility import get_file_path
         from vnpy_ctastrategy import CtaStrategyApp
         from quant_trader.gateways.futu.paper_gateway import NvdaPaperGateway
-        from quant_trader.strategies.nvda_opening_range import NvdaOpeningRangeStrategy
+        from quant_trader.strategies.nvda_test import NvdaTestStrategy
 
         # Keep the file descriptor open for the lifetime of this window.
         lock = get_file_path("nvda_orb.lock").open("a")
@@ -48,13 +48,24 @@ def run_ui(nvda_paper=False, preview=False):
             raise SystemExit("NVDA 模拟策略窗口已打开")
         main_engine.add_gateway(NvdaPaperGateway)
         cta = main_engine.add_app(CtaStrategyApp)
-        cta.classes[NvdaOpeningRangeStrategy.__name__] = NvdaOpeningRangeStrategy
+        cta.classes[NvdaTestStrategy.__name__] = NvdaTestStrategy
     elif not preview:
         add_longbridge(main_engine)
 
     main_window = MainWindow(main_engine, event_engine)
     main_window.showNormal()
 
-    qapp.exec()
+    notifications = None
+    if nvda_paper:
+        from quant_trader.notifications.config import DEFAULT_CONFIG
+        from quant_trader.notifications.runtime import start_notifications
+        notifications = start_notifications(main_engine, notification_config or DEFAULT_CONFIG)
+    try:
+        qapp.exec()
+    finally:
+        if notifications:
+            orders, service = notifications
+            orders.close()
+            service.close()
 
 

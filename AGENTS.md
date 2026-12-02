@@ -17,7 +17,6 @@
 | `src/quant_trader/portfolio/` | 组合目标和资金分配 |
 | `src/quant_trader/data/` | 行情、新闻采集及标准化代码 |
 | `src/quant_trader/backtesting/` | 回测装配与评估 |
-| `clients/watch/` | watchOS 客户端工程 |
 | `scripts/` | 手动检查、安装、维护脚本，不承载核心业务 |
 | `tests/` | 按被测模块组织的测试 |
 | `configs/examples/` | 可提交的配置模板 |
@@ -38,6 +37,33 @@
 - 通知订阅执行事件，后台发送；策略和券商事件回调内不直接执行推送网络请求。
 - 模拟盘与实盘复用策略，通过配置区分环境和账户；运行数据按环境、账户、策略实例隔离。
 - 自有改造留在本仓库，不因增加业务功能直接修改相邻的上游框架仓库。
+
+## Pushover 网络权限
+
+本项目已获用户授权，通过 HTTPS 访问 `api.pushover.net` 发送订单通知和测试提醒。在用户级配置 `~/.codex/config.toml` 中做一次以下设置，之后直接运行 `codex` 即可。此默认配置也适用于该用户在其他项目中新开的 CLI 会话。
+
+1. 在文件顶部、第一个 TOML 表之前设置 `default_permissions = "pushover"`。
+2. 在已有的 `[features]` 表内设置 `network_proxy = true`。
+3. 在文件末尾添加以下权限配置，允许代理解析并访问 Pushover 的精确域名。
+
+```toml
+[permissions.pushover]
+extends = ":workspace"
+
+[permissions.pushover.network]
+enabled = true
+
+[permissions.pushover.network.domains]
+"api.pushover.net" = "allow"
+```
+
+保存后在 Mac 终端运行 `codex app-server --print-startup-config` 检查配置能否加载。然后运行 `codex` 开启新会话，让 Codex 在沙箱内执行以下连通性检查。
+
+```bash
+curl -sS --max-time 5 -o /dev/null -w '%{http_code}\n' https://api.pushover.net/
+```
+
+返回 `200` 表示该会话已通过 HTTPS 默认端口 443 访问服务首页。若仍提示域名解析失败，请检查上层受管策略是否允许该域名。
 
 ## 修改与验证
 

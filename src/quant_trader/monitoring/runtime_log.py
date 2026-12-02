@@ -9,9 +9,13 @@ import time
 LOG_DIR = Path(__file__).resolve().parents[3] / "logs"
 
 
+def get_logger():
+    return logging.getLogger("quant-trader")
+
+
 def setup():
     LOG_DIR.mkdir(exist_ok=True)
-    logger = logging.getLogger("quant-trader")
+    logger = get_logger()
     if not logger.handlers:
         handler = TimedRotatingFileHandler(LOG_DIR / "runtime.log", when="midnight",
                                           backupCount=14, encoding="utf-8")
