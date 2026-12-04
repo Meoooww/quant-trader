@@ -161,7 +161,6 @@ cython_debug/
 .idea/
 
 
-/logs/
 /configs/local/
 *.p8
 *.p12

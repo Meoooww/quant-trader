@@ -20,7 +20,7 @@ PYTHONPATH=src caffeinate -i ../.venv/bin/python -m quant_trader --nvda-paper
 
 ```bash
 cd /Users/a1-6/Documents/workplace/invest/quant-trader
-tail -n 40 -f logs/runtime.log
+tail -n 40 -f var/logs/runtime.log
 ```
 
 | 本次启动的日志 | 含义 |
@@ -34,6 +34,8 @@ tail -n 40 -f logs/runtime.log
 中断后重新启动同一实例会读取 `nvda_test_roundtrip.json`，继续核对原订单或沿用已保存的平仓时间。若日志要求核对委托，请先查看券商订单和持仓。本轮完成后，可停止并再次启动实例开始下一轮。
 
 ## 可选：安装为 Python 包
+
+二期 BTC 定期套利的命令、样例和联网验收进度见[二期模拟回放手册](docs/runbooks/btc-basis.md)。
 
 配置好 setuptools 后，可选择安装本项目，之后无需设置 `PYTHONPATH`。迁移安装不升级已验证的交易依赖：
 
@@ -72,7 +74,7 @@ open -t /Users/a1-6/Documents/workplace/invest/quant-trader/configs/local/notifi
 - `tests/`：使用模拟对象的离线单元测试。
 - `docs/runbooks/`：运行和排障手册。
 - `docs/incidents/`：故障记录，保留发生时的路径与命令。
-- `logs/`：已有运行日志，不提交 Git，本次保留位置。
+- `var/logs/` 保存应用日志 `runtime.log` 及其按日归档，OKX 盯盘进程的输出保存在 `okx-watch.stdout.log` 和 `okx-watch.stderr.log`。
 
 未来模块的边界见 [架构约定](docs/architecture.md)，需要时再创建目录。
 

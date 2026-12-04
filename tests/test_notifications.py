@@ -186,6 +186,7 @@ class NotificationsTest(unittest.TestCase):
         transport.post.return_value.json.return_value = {"status": 1, "request": "request-id"}
         self.assertEqual(channel.send(self.notice), "request-id")
         self.assertEqual(transport.post.call_args.kwargs["data"]["device"], "phone")
+        self.assertNotIn("ttl", transport.post.call_args.kwargs["data"])
         for status, retryable in ((400, False), (429, False), (503, True)):
             transport.post.return_value.status_code = status
             with self.assertRaises(DeliveryError) as result:

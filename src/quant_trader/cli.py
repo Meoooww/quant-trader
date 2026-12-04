@@ -4,6 +4,17 @@ import argparse
 def main():
     parser = argparse.ArgumentParser()
     modes = parser.add_mutually_exclusive_group()
+    from quant_trader.execution.basis_replay import SCENARIOS
+    modes.add_argument("--btc-replay", choices=SCENARIOS, help="回放二期 BTC 定期套利样例")
+    modes.add_argument("--btc-report", metavar="ID", help="从本地账本重建指定交易")
+    modes.add_argument("--btc-instruments", action="store_true", help="核对 OKX 模拟盘公开挂牌")
+    modes.add_argument("--btc-demo", choices=("quote","check","open","sync"), help="OKX 模拟行情、账户检查、条件开仓及回报核对")
+    parser.add_argument("--contract", help="指定 BTC-USD_UM 到期合约")
+    parser.add_argument("--benchmark", help="开仓短债收益率 TOML 文件")
+    parser.add_argument("--btc-db", help="回放账本路径")
+    parser.add_argument("--details", action="store_true", help="显示原始盘口、逐笔记录及资金报告")
+    parser.add_argument("--trade-id", help="为本次回放指定可复用的交易编号")
+    parser.add_argument("--btc-notify", action="store_true", help="明确启用本次回放的 Pushover 通知")
     modes.add_argument("--nvda-paper", action="store_true", help="Load the NVDA paper gateway and CTA panel")
     modes.add_argument("--preview", action="store_true", help="Open the UI without broker gateways")
     modes.add_argument("--notify-test", action="store_true", help="Queue a real Pushover test notification; never trade")
@@ -20,6 +31,10 @@ def main():
 
     from quant_trader.monitoring.runtime_log import setup
     setup()
+    if args.btc_replay or args.btc_report or args.btc_instruments or args.btc_demo:
+        from quant_trader.execution.basis_commands import run
+        run(args)
+        return
     if args.notify_test or args.notify_status or args.notify_retry:
         from quant_trader.notifications.commands import run
         raise SystemExit(run(args))

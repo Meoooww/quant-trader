@@ -6,7 +6,7 @@ import sys
 import threading
 import time
 
-LOG_DIR = Path(__file__).resolve().parents[3] / "logs"
+LOG_DIR = Path(__file__).resolve().parents[3] / "var" / "logs"
 
 
 def get_logger():
@@ -14,7 +14,7 @@ def get_logger():
 
 
 def setup():
-    LOG_DIR.mkdir(exist_ok=True)
+    LOG_DIR.mkdir(parents=True, exist_ok=True)
     logger = get_logger()
     if not logger.handlers:
         handler = TimedRotatingFileHandler(LOG_DIR / "runtime.log", when="midnight",

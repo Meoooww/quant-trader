@@ -15,6 +15,7 @@ class Notification:
     body: str
     created_at: float
     expires_at: float
+    priority: int = 0
 
     @property
     def short_id(self):
@@ -24,13 +25,13 @@ class Notification:
         return json.dumps(asdict(self), ensure_ascii=False)
 
     @classmethod
-    def create(cls, identity, title, message, ttl=300, now=None):
+    def create(cls, identity, title, message, ttl=300, now=None, priority=0):
         now = time.time() if now is None else now
         encoded = json.dumps(identity, ensure_ascii=False, separators=(",", ":"))
         event_id = sha256(encoded.encode()).hexdigest()
         stamp = datetime.fromtimestamp(now, timezone.utc).isoformat(timespec="seconds")
         body = f"{message}\n本地接收 {stamp}\n#{event_id[:12]}"
-        return cls(event_id, title, body, now, now + ttl)
+        return cls(event_id, title, body, now, now + ttl, priority)
 
 
 class DeliveryError(Exception):

@@ -1,5 +1,3 @@
-import time
-
 import requests
 from ..models import DeliveryError
 
@@ -15,8 +13,7 @@ class PushoverChannel:
         payload = {
             "token": self.token, "user": self.user, "device": self.device,
             "title": notification.title, "message": notification.body,
-            "priority": 0, "timestamp": int(notification.created_at),
-            "ttl": max(1, int(notification.expires_at - time.time())),
+            "priority": notification.priority, "timestamp": int(notification.created_at),
         }
         try:
             response = self.transport.post("https://api.pushover.net/1/messages.json", data=payload,
