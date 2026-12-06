@@ -5,7 +5,7 @@ from datetime import datetime
 
 from quant_trader.execution.okx_demo import ledger_for
 from quant_trader.gateways.okx.basis_demo import DemoGateway
-from quant_trader.notifications.config import ROOT
+from quant_trader.runtime_paths import PATHS
 from quant_trader.strategies.btc_basis import dec
 
 
@@ -31,7 +31,7 @@ def snapshot(gateway, ledger, run_end):
 
 if __name__=="__main__":
     gateway = DemoGateway(None)
-    state = json.loads((ROOT/"var/btc-basis/watch/status.json").read_text())
+    state = json.loads((PATHS.basis_watch/"status.json").read_text())
     uid = gateway.api("account/config")[0]["uid"]
     if uid != state["uid"]:
         raise ValueError("当前模拟账户与盯盘账户不一致")

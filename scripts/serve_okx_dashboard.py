@@ -1,8 +1,11 @@
 """Serve the current OKX monitor page on this Mac."""
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+import sys
 
-PAGE = Path(__file__).resolve().parents[1] / "var/btc-basis/watch/dashboard.html"
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
+from quant_trader.runtime_paths import PATHS, ROOT
+PAGE = PATHS.basis_watch / "dashboard.html"
 
 
 class Dashboard(BaseHTTPRequestHandler):

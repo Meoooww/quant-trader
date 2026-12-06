@@ -56,37 +56,12 @@
 
    模拟盘命令从文件读取凭据时使用顶部的三个字段。更新模拟密钥时编辑 `[original]` 上方的值即可。
 
+   本机文件的 `[network]` 表可设置 `account_config_retries = 3`，允许值为 0 至 3，缺省为 3。修改后在网关进程下次启动时生效。可参考[配置模板](../../configs/examples/okx-demo.toml)。
+
+   这个参数仅用于 `GET /api/v5/account/config`。遇到连接中断或超时时，网关在首次请求开始后的 8 秒内按递增间隔重新签名并发起重试。设为 3 时最多共请求 4 次。证书校验失败和交易所返回的错误直接上报。每次重试记入 `var/logs/runtime.log`，盯盘任务在查询最终失败时按原规则告警。下单回报未知时按原委托核对。
+
 ## 验证
 
-在同一个终端运行只读的账户检查。它会读取模拟账户的交易权限所覆盖的品种、费率、挂单及持仓。
-
-```bash
-cd /Users/a1-6/Documents/workplace/invest/quant-trader
-HTTPS_PROXY=http://127.0.0.1:7890 PYTHONPATH=src ../.venv/bin/python -m quant_trader --btc-demo check
-```
-
-| 终端结果 | 怎样判断 |
-| --- | --- |
-| 显示 `spot`、`contract`、`currency`、费率，最后显示「现有挂单 …，合约持仓 …」 | 私有账户查询成功，三项凭据已生效。数字是本次查询的实际记录数。 |
-| 提示缺少 `OKX_DEMO_KEY` 等凭据 | 核对 TOML 已保存且三项齐全。如果终端以前设置过 `OKX_DEMO_KEY`、`OKX_DEMO_SECRET` 或 `OKX_DEMO_PASSPHRASE`，先用 `unset OKX_DEMO_KEY OKX_DEMO_SECRET OKX_DEMO_PASSPHRASE` 清除，再用文件配置重试。 |
-| 提示账户需要单向持仓或 USDC 结算 | 在欧易**模拟账户**中核对持仓模式为「单向持仓」，账户模式为「合约模式」或「跨币种保证金模式」，USD 本位合约的结算币为 USDC。 |
-
-若只想先检查网络，可以运行 `PYTHONPATH=src ../.venv/bin/python -m quant_trader --btc-demo quote`。这条命令读取公开盘口，验证凭据请使用上面的 `check`。账户检查通过后，模拟开仓、成交核对及手表验收步骤见[二期运行手册](docs/runbooks/btc-basis.md)。
-
-## 持续盯盘与三天复盘
-
-用浏览器打开[本机模拟盘监控页](var/btc-basis/watch/dashboard.html)，可以查看策略心跳、账户权益、可用余额、最近开仓判断和套利成交。页面每 20 秒刷新。关闭浏览器后，后台任务继续运行。
-
-后台任务每轮检查后等待 60 秒。已持有组合时核对原委托和账户，空仓时按 1,000 美元等值资金上限、可用 USDC 和盘口深度比较预计净收益与短债。每小时保存 OKX 模拟交易账户的美元总权益和各币种估值，第一次策略成交前的快照作为本轮起点。三天后发送账户权益差额和策略成交笔数。原有 BTC、ETH 和 OKB 的价格波动也计入账户权益差额。
-
-在本机登录且联网、代理可用时运行。启动和停止命令管理当前用户的 macOS LaunchAgent。停止盯盘后已有模拟持仓仍在账户中。
-
-```bash
-cd /Users/a1-6/Documents/workplace/invest/quant-trader
-../.venv/bin/python scripts/okx_watch.py status
-../.venv/bin/python scripts/okx_watch.py stop
-../.venv/bin/python scripts/okx_watch.py start --days 7
-```
 http://127.0.0.1:18765/
 
-依次按需选择查看、停止或启动。设定期限过后，任务停止开新仓，继续核对账本内已有仓位，持仓差异或到期交割需人工核对。Pushover 发送启动状态、成交及异常、每天一次的状态消息和三天权益对比。详细持仓和权益快照保存在对应模拟账户的 SQLite 账本中。
+## 持续盯盘 - 期现套利

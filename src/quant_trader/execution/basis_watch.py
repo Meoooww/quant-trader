@@ -18,11 +18,12 @@ from quant_trader.execution.basis_recovery import ESCALATION_MS
 from quant_trader.gateways.okx.basis_demo import DemoGateway, now_ms
 from quant_trader.monitoring.runtime_log import setup
 from quant_trader.monitoring.okx_page import render
-from quant_trader.notifications.config import ROOT, build_service, load_settings
+from quant_trader.runtime_paths import PATHS
+from quant_trader.notifications.config import build_service, load_settings
 from quant_trader.notifications.models import Notification
 from quant_trader.strategies.btc_basis import dec
 
-DIRECTORY = ROOT / "var/btc-basis/watch"
+DIRECTORY = PATHS.basis_watch
 STATUS = DIRECTORY / "status.json"
 
 
@@ -165,7 +166,7 @@ def main():
     settings = load_settings()
     if not settings:
         raise ValueError("请先启用 Pushover")
-    service = build_service(replace(settings,database=DIRECTORY/"notifications.sqlite3"))
+    service = build_service(replace(settings,database=PATHS.notices("basis-watch")))
     service.start()
     stop = threading.Event()
     for sig in (signal.SIGINT,signal.SIGTERM):

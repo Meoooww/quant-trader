@@ -5,7 +5,8 @@ import time
 
 from quant_trader.execution.basis_ledger import Ledger
 from quant_trader.execution.basis_replay import replay
-from quant_trader.notifications.config import DEFAULT_CONFIG, ROOT, build_service, load_settings
+from quant_trader.runtime_paths import PATHS
+from quant_trader.notifications.config import DEFAULT_CONFIG, build_service, load_settings
 from quant_trader.notifications.service import WorkerAlreadyRunning
 from quant_trader.strategies.btc_basis import number
 
@@ -94,7 +95,7 @@ def run(args):
         if not rows:
             print("OKX 模拟环境没有可用的 USD 线性 BTC 定期合约。")
         return
-    ledger = Ledger(args.btc_db or ROOT / "var/btc-basis/REPLAY.sqlite3")
+    ledger = Ledger(args.btc_db or PATHS.basis_replay)
     if args.btc_replay:
         report = replay(ledger, args.btc_replay, args.trade_id)
     else:

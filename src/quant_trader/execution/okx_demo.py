@@ -12,7 +12,7 @@ from quant_trader.execution.basis_ledger import Ledger, client_id
 from quant_trader.execution.basis_recovery import ENTRY_MS, act, next_action, submit
 from quant_trader.execution.basis_sizing import size_pair
 from quant_trader.gateways.okx.basis_demo import DemoError, now_ms
-from quant_trader.notifications.config import ROOT
+from quant_trader.runtime_paths import PATHS, ROOT
 from quant_trader.strategies.btc_basis import DAY, dec, number, positive
 
 
@@ -87,7 +87,7 @@ def prepare(gateway, contract=None):
 def ledger_for(uid):
     if not str(uid).isdigit():
         raise ValueError("OKX 未返回有效账户编号")
-    return Ledger(ROOT / "var/btc-basis/OKX_DEMO" / str(uid) / "basis.sqlite3")
+    return Ledger(PATHS.basis_demo(uid))
 
 
 def opening(gateway, plan, acct, ledger, benchmark, *, benchmark_rates=None, deadline=None):

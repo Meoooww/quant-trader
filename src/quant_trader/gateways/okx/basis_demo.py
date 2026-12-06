@@ -1,6 +1,7 @@
 """Narrow REST adapter for cash BTC and isolated, linear dated BTC futures."""
 import math
 import os
+import random
 import re
 import time
 import tomllib
@@ -14,10 +15,12 @@ from vnpy_rest import Request
 
 from quant_trader.strategies.btc_basis import DAY, dec, number, positive
 from quant_trader.notifications.config import ROOT
+from quant_trader.monitoring.runtime_log import get_logger
 
 SPOT_IDS = ("BTC-USDC", "BTC-USD")
 DATE_CONTRACT = re.compile(r"BTC-USD_UM-\d{6}\Z")
 EVENT_BASIS = "quantTraderBasisRecorded"
+REQUEST_TIMEOUT = 8
 
 
 def now_ms():
@@ -42,23 +45,55 @@ class DemoGateway:
         self.signer.secret = os.getenv("OKX_DEMO_SECRET", "").encode()
         self.signer.passphrase = os.getenv("OKX_DEMO_PASSPHRASE", "")
         path = ROOT / "configs/local/okx-demo.toml"
-        if path.exists() and not any((self.signer.key,self.signer.secret,self.signer.passphrase)):
+        keys = {}
+        if path.exists():
             with path.open("rb") as source:
                 keys = tomllib.load(source)
+        retries = keys.get("network", {}).get("account_config_retries", 3)
+        if type(retries) is not int or not 0 <= retries <= 3:
+            raise ValueError("[network] account_config_retries 需为 0 至 3 的整数")
+        self.account_config_retries = retries
+        if not any((self.signer.key,self.signer.secret,self.signer.passphrase)):
             self.signer.key = keys.get("key", "")
             self.signer.secret = keys.get("secret", "").encode()
             self.signer.passphrase = keys.get("passphrase", "")
 
-    def api(self, route, params=None, body=None, private=True):
-        method = "POST" if body is not None else "GET"
-        path = "/api/v5/" + route
+    def _request(self, method, path, params, body, private, timeout):
         req = Request(method, path, params, body, {"x-simulated-trading":"1"})
         if private:
             if not (self.signer.key and self.signer.secret and self.signer.passphrase):
                 raise ValueError("请在本机设置 OKX_DEMO_KEY、OKX_DEMO_SECRET、OKX_DEMO_PASSPHRASE")
             self.signer.sign(req)
-        response = requests.request(method, DEMO_REST_HOST+path, params=params, data=req.data,
-                                    headers=req.headers, timeout=8, allow_redirects=False)
+        return requests.request(method, DEMO_REST_HOST+path, params=params, data=req.data,
+                                headers=req.headers, timeout=timeout, allow_redirects=False)
+
+    def api(self, route, params=None, body=None, private=True):
+        method = "POST" if body is not None else "GET"
+        path = "/api/v5/" + route
+        retries = self.account_config_retries if method == "GET" and route == "account/config" else 0
+        deadline = time.monotonic() + REQUEST_TIMEOUT
+        timeout = REQUEST_TIMEOUT
+        for attempt in range(retries + 1):
+            try:
+                response = self._request(method, path, params, body, private, timeout)
+                break
+            except (requests.ConnectionError, requests.Timeout) as exc:
+                if attempt == retries:
+                    raise
+                if isinstance(exc, requests.exceptions.SSLError):
+                    # Retry a dropped TLS stream, but surface certificate/protocol errors immediately.
+                    reason = str(exc).lower()
+                    if not any(s in reason for s in ("unexpected_eof", "eof occurred", "interrupted system call")):
+                        raise
+                delay = random.uniform(0.25, 0.5) * 2**attempt
+                if time.monotonic() + delay >= deadline:
+                    raise
+                time.sleep(delay)
+                timeout = deadline - time.monotonic()
+                if timeout <= 0:
+                    raise
+                get_logger().info("OKX GET account/config retry %d/%d (%s)",
+                                  attempt + 1, retries, type(exc).__name__)
         try:
             payload = response.json()
         except ValueError:

@@ -167,3 +167,6 @@ cython_debug/
 **/xcuserdata/
 **/DerivedData/
 
+
+# Local migration snapshots (account data and service state)
+/.runtime-backups/

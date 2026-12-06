@@ -5,7 +5,7 @@ from html import escape
 import json
 import sqlite3
 from contextlib import closing
-from pathlib import Path
+from quant_trader.runtime_paths import PATHS
 
 LABELS = {"unfunded":"等待模拟资金", "scanning":"正在盯盘", "holding":"持有配对仓位", "holding_tail":"持仓有现货尾差",
           "attention":"需要核对", "finished":"本轮结束","paused":"暂停开仓",
@@ -30,7 +30,7 @@ def render(directory, state):
     account = str(state.get("uid",""))
     if not account.isdigit():
         return
-    db_path = directory.parent/"OKX_DEMO"/account/"basis.sqlite3"
+    db_path = PATHS.basis_demo(account)
     with closing(sqlite3.connect(db_path.as_uri()+"?mode=ro",uri=True)) as db:
         equity = db.execute("SELECT ts,usd,coins FROM account_equity WHERE run_end=? ORDER BY ts DESC LIMIT 1",
                             (state["until"],)).fetchone()

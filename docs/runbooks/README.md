@@ -35,6 +35,8 @@ tail -n 40 -f var/logs/runtime.log
 
 ## 可选：安装为 Python 包
 
+币安现货的账户配置、模拟与实盘下单、成交核对和盘口查询见[币安现货手册](README-Biance.md)。
+
 二期 BTC 定期套利的命令、样例和联网验收进度见[二期模拟回放手册](docs/runbooks/btc-basis.md)。
 
 配置好 setuptools 后，可选择安装本项目，之后无需设置 `PYTHONPATH`。迁移安装不升级已验证的交易依赖：

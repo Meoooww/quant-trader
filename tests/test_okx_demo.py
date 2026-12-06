@@ -18,6 +18,58 @@ except ModuleNotFoundError as exc:
 
 @unittest.skipUnless(DemoGateway, "install okx-demo extra")
 class DemoTests(unittest.TestCase):
+    @patch("quant_trader.gateways.okx.basis_demo.time.sleep")
+    @patch("quant_trader.gateways.okx.basis_demo.requests.request")
+    def test_account_read_recovers_from_tls_eof(self, request, sleep):
+        from requests.exceptions import SSLError
+        with TemporaryDirectory() as tmp, patch("quant_trader.gateways.okx.basis_demo.ROOT", Path(tmp)):
+            gateway = DemoGateway(None)
+        gateway.signer = Mock()
+        response = Mock()
+        response.json.return_value = {"code": "0", "data": [{"uid": "123"}]}
+        eof = SSLError("UNEXPECTED_EOF_WHILE_READING")
+        request.side_effect = [eof, eof, eof, response]
+        self.assertEqual(gateway.api("account/config"), [{"uid": "123"}])
+        self.assertEqual(gateway.signer.sign.call_count, 4)
+        self.assertEqual(sleep.call_count, 3)
+        request.reset_mock(side_effect=True)
+        request.side_effect = eof
+        with self.assertRaises(SSLError):
+            gateway.api("account/config")
+        self.assertEqual(request.call_count, 4)
+
+    @patch("quant_trader.gateways.okx.basis_demo.time.sleep")
+    @patch("quant_trader.gateways.okx.basis_demo.requests.request")
+    def test_retry_exclusions_and_budget(self, request, sleep):
+        from requests.exceptions import SSLError, Timeout
+        with TemporaryDirectory() as tmp, patch("quant_trader.gateways.okx.basis_demo.ROOT", Path(tmp)):
+            gateway = DemoGateway(None)
+        gateway.signer = Mock()
+        for route, body, error in (("trade/order", {"side": "sell"}, Timeout()),
+                                   ("account/config", None, SSLError("CERTIFICATE_VERIFY_FAILED")),
+                                   ("account/config", None, Timeout())):
+            with self.subTest(route=route, error=error), patch(
+                    "quant_trader.gateways.okx.basis_demo.time.monotonic", side_effect=[0, 8]):
+                request.reset_mock()
+                request.side_effect = error
+                with self.assertRaises(type(error)):
+                    gateway.api(route, body=body)
+                self.assertEqual(request.call_count, 1)
+                sleep.assert_not_called()
+
+    def test_network_config_with_environment_credentials(self):
+        with TemporaryDirectory() as tmp, patch("quant_trader.gateways.okx.basis_demo.ROOT", Path(tmp)), patch.dict(
+                "os.environ", {"OKX_DEMO_KEY": "env-key"}):
+            path = Path(tmp) / "configs/local/okx-demo.toml"
+            path.parent.mkdir(parents=True)
+            path.write_text("[network]\naccount_config_retries = 0\n")
+            gateway = DemoGateway(None)
+            self.assertEqual(gateway.account_config_retries, 0)
+            self.assertEqual(gateway.signer.key, "env-key")
+            path.write_text("[network]\naccount_config_retries = 4\n")
+            with self.assertRaisesRegex(ValueError, "account_config_retries"):
+                DemoGateway(None)
+
     def test_demo_header_and_currency(self):
         gateway = DemoGateway(None)
         gateway.signer.key, gateway.signer.secret, gateway.signer.passphrase = "demo", b"test", "test"

@@ -33,6 +33,19 @@
 
 表中包含未来模块，只在有实际代码或文件时创建目录。不要为了目录完整添加空模块，也不要把核心业务塞进通用的 `utils.py` 或辅助脚本。
 
+### `var/` 运行数据
+
+以下路径相对 `quant-trader/var/`。运行数据只使用四个顶层目录；路径统一由 [runtime_paths.py](src/quant_trader/runtime_paths.py) 定位。
+
+| 目录 | 去这里查什么 | 常用位置 |
+| --- | --- | --- |
+| `strategies/` | 策略为什么下单、两腿是否配平、盈亏多少 | 跨平台：`cross-spot/<demo或paper>/binance-okx-main/` 下有 `scans.sqlite3` 和按编号保存的 `trades/*.json`；纸上成交、库存和通知发布游标在 paper 实例的 `paper.sqlite3`。期现：`cash-and-carry/demo/okx-<UID>/basis.sqlite3`；离线回放在 `cash-and-carry/replay/main/basis.sqlite3`。 |
+| `accounts/` | 单一平台的订单编号、账户操作凭据记录（不含 API 密钥） | `binance/<环境>/main/orders/` 保存手动下单编号；`okx/demo/<UID>/cash-preparation/` 保存模拟资金准备记录和回执。 |
+| `services/` | 盯盘心跳、后台配置和通知投递状态 | `cross-watch/main/` 和 `basis-watch/main/` 保存状态、运行锁及启动配置；期现看板页面在后者。跨平台看板启动配置在 `cross-dashboard/main/`。推送队列在 `notifications/<服务实例>/notifications.sqlite3`，富途按模拟账户别名的十六进制编码隔离。 |
+| `logs/` | 程序报错、启动和退出 | `runtime.log`、归档和各服务的标准输出、错误日志。 |
+
+扫描明细保留 7 天，每日汇总长期保存。不要重建旧顶层目录、设置双写或从目录是否存在猜测账本位置。迁移快照置于项目的 `.runtime-backups/`（不进 Git），不作为运行数据源。完整设计见[长期目录约定](docs/architecture.md#运行数据目录长期约定)。
+
 ## 模块边界
 
 - 业务代码放入 `quant_trader` 包，使用包导入；从仓库根目录按 README 启动。

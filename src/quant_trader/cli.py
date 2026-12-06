@@ -1,9 +1,18 @@
 import argparse
+import sys
 
 
 def main():
-    parser = argparse.ArgumentParser()
+    if sys.argv[1:2] == ["cross-spot"]:
+        from quant_trader.execution.cross_spot import main as cross_spot
+        return cross_spot(sys.argv[2:])
+    if sys.argv[1:2] == ["binance"]:
+        from quant_trader.execution.binance_commands import main as binance
+        return binance(sys.argv[2:])
+    parser = argparse.ArgumentParser(epilog="币安账户命令见 binance --help，跨平台双腿见 cross-spot --help")
     modes = parser.add_mutually_exclusive_group()
+    modes.add_argument("--binance-depth", choices=("BTCUSDT", "PAXGUSDT"),
+                       help="读取指定币安现货交易对的五档公开盘口")
     from quant_trader.execution.basis_replay import SCENARIOS
     modes.add_argument("--btc-replay", choices=SCENARIOS, help="回放二期 BTC 定期套利样例")
     modes.add_argument("--btc-report", metavar="ID", help="从本地账本重建指定交易")
@@ -31,6 +40,15 @@ def main():
 
     from quant_trader.monitoring.runtime_log import setup
     setup()
+    if args.binance_depth:
+        import json
+        from quant_trader.gateways.binance.spot import read_depth
+        try:
+            snapshot = read_depth(args.binance_depth)
+        except (RuntimeError, ValueError) as exc:
+            parser.exit(1, f"币安行情读取失败（{args.binance_depth}）：{exc}\n")
+        print(json.dumps(snapshot, ensure_ascii=False))
+        return
     if args.btc_replay or args.btc_report or args.btc_instruments or args.btc_demo:
         from quant_trader.execution.basis_commands import run
         run(args)

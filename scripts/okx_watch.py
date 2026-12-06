@@ -9,9 +9,11 @@ import subprocess
 import sys
 import time
 
-ROOT = Path(__file__).resolve().parents[1]
-RUN = ROOT / "var/btc-basis/watch"
-LOG_DIR = ROOT / "var/logs"
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
+from quant_trader.runtime_paths import PATHS, ROOT
+
+RUN = PATHS.basis_watch
+LOG_DIR = PATHS.logs
 LABEL = "local.quant-trader.okx-demo-watch"
 DOMAIN = f"gui/{os.getuid()}"
 PLIST = Path.home() / "Library/LaunchAgents" / (LABEL + ".plist")

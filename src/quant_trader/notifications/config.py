@@ -3,7 +3,7 @@ from pathlib import Path
 import tomllib
 
 
-ROOT = Path(__file__).resolve().parents[3]
+from quant_trader.runtime_paths import ROOT, RuntimePaths
 DEFAULT_CONFIG = ROOT / "configs/local/notifications.toml"
 
 
@@ -40,7 +40,7 @@ def load_settings(path=DEFAULT_CONFIG):
         if not isinstance(value, str) or not value.strip() or value.startswith("REPLACE"):
             raise ValueError(f"请在通知配置中填写 pushover.{field}")
         credentials[field] = value.strip()
-    database = ROOT / "var/notifications" / account.encode().hex() / "SIMULATE.sqlite3"
+    database = RuntimePaths(ROOT / "var").futu_notices(account)
     return Settings(database, account, ttl, credentials)
 
 
