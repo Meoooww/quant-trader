@@ -12,6 +12,7 @@ from contextlib import closing
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 from quant_trader.runtime_paths import PATHS, ROOT
 from quant_trader.monitoring import scan_history
+from quant_trader.notifications.daily_digest import render_section
 DATA = PATHS.cross_journal("demo")
 VENUES = {"okx": "OKX", "binance": "币安"}
 
@@ -113,6 +114,7 @@ section{{background:white;border:1px solid #d5dfe1;border-radius:10px;margin:16p
 table{{width:100%;border-collapse:collapse;white-space:nowrap;font-variant-numeric:tabular-nums}}th,td{{text-align:left;padding:10px 12px;border-bottom:1px solid #e2e8e9}}th{{color:#52646a;background:#f1f5f4;font-size:13px}}p{{color:#435961}}
 </style><main><header><h1>跨平台套利</h1><a href="http://127.0.0.1:18765/">期现套利看板 ↗</a></header>
 <p>{health} · 最近扫描 {stamp(heartbeat)}（本机时间） · 累计 {int(status.get("cycles",0))} 轮 · 页面每 15 秒刷新</p>
+{render_section()}
 <section><h2>最新扫描</h2>{table(("策略","扫描时间（本机）","方向","预计净收益 USDT","本轮结果"),scans,"等待扫描")}</section>
 <section><h2>今日扫描统计</h2><p>按本机日期累计。正收益按轮计数；所有正收益方向都受库存限制时计为库存错过。历史采集启用前的扫描不计入。</p>{table(("标的","首条记录","记录轮数","正收益轮数","库存错过","自动配平成交","扫描错误","最高预计净收益 USDT"),stats,"等待第一轮历史记录")}</section>
 <section><h2>BTC 模拟盘交易记录</h2>{table(("决策时间","来源","交易腿","成交量 BTC","成交均价 USDT","手续费","双腿状态","本轮净损益 USDT","交易所订单号"),btc_rows(),"暂无 BTC 交易记录")}</section>

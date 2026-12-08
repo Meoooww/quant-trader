@@ -46,7 +46,8 @@ class Store:
         finally:
             connection.close()
 
-    def enqueue(self, notification, channels):
+    def enqueue(self, notification, channels, *, related=()):
+        notifications = (notification, *related)
         channels = tuple(channels)
         if not channels:
             raise ValueError("No notification channels")
@@ -58,15 +59,14 @@ class Store:
             count = connection.execute(
                 "SELECT COUNT(*) FROM deliveries WHERE status IN ('pending', 'failed')"
             ).fetchone()[0]
-            if count + len(channels) > self.capacity:
+            if count + len(channels) * len(notifications) > self.capacity:
                 raise RuntimeError("Notification capacity exceeded")
-            connection.execute("INSERT INTO notifications VALUES (?, ?, ?, ?)",
-                               (notification.event_id, notification.to_json(),
-                                notification.created_at, notification.expires_at))
-            connection.executemany(
-                "INSERT INTO deliveries(event_id, channel, next_attempt, updated_at) VALUES (?, ?, ?, ?)",
-                [(notification.event_id, channel, notification.created_at, notification.created_at)
-                 for channel in channels])
+            for item in notifications:
+                connection.execute("INSERT INTO notifications VALUES (?, ?, ?, ?)",
+                                   (item.event_id, item.to_json(), item.created_at, item.expires_at))
+                connection.executemany(
+                    "INSERT INTO deliveries(event_id, channel, next_attempt, updated_at) VALUES (?, ?, ?, ?)",
+                    [(item.event_id, channel, item.created_at, item.created_at) for channel in channels])
         return True
 
     def claim(self, channel, now, max_attempts):
@@ -84,7 +84,7 @@ class Store:
             row = connection.execute("""
                 SELECT payload, attempts FROM deliveries JOIN notifications USING(event_id)
                 WHERE channel=? AND status='pending' AND next_attempt<=?
-                ORDER BY created_at LIMIT 1
+                ORDER BY created_at, notifications.rowid LIMIT 1
             """, (channel, now)).fetchone()
             if row is None:
                 return None

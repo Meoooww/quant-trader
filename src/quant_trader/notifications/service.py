@@ -25,15 +25,16 @@ class NotificationService:
         self.logger.error("NOTIFICATION_DEGRADED %s", code)
         print(f"通知异常：{code}；检查通知账本和日志", file=sys.stderr)
 
-    def publish(self, notification):
+    def publish(self, notification, *, related=()):
         try:
-            created = self.store.enqueue(notification, self.channels)
+            created = (self.store.enqueue(notification, self.channels, related=related) if related
+                       else self.store.enqueue(notification, self.channels))
         except Exception as exc:
             self.report(f"storage_{type(exc).__name__}")
             return False
         if created:
-            self.logger.info("NOTIFICATION_QUEUED #%s %s %s", notification.short_id,
-                             notification.title, notification.body)
+            for item in (notification, *related):
+                self.logger.info("NOTIFICATION_QUEUED #%s %s %s", item.short_id, item.title, item.body)
         return created
 
     def start(self):

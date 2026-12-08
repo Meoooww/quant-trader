@@ -1,7 +1,6 @@
 """Supervised, bounded OKX demo monitor; state survives restarts."""
 import argparse
 from dataclasses import replace
-from datetime import datetime, timezone
 import fcntl
 import json
 import os
@@ -21,7 +20,6 @@ from quant_trader.monitoring.okx_page import render
 from quant_trader.runtime_paths import PATHS
 from quant_trader.notifications.config import build_service, load_settings
 from quant_trader.notifications.models import Notification
-from quant_trader.strategies.btc_basis import dec
 
 DIRECTORY = PATHS.basis_watch
 STATUS = DIRECTORY / "status.json"
@@ -57,23 +55,12 @@ class Watch:
         ledger = ledger_for(uid)
         scope = "OKX_DEMO/" + uid
         current = now_ms()
-        review_at = self.state.get("review_at",0)
-        review_due = review_at and current >= review_at and not self.state.get("review_sent")
         trade = ledger.active(scope)
-        if (not trade or self.state.get("mode") in ("holding","holding_tail")) and (current >= self.state.get("next_equity",0) or review_due):
+        if (not trade or self.state.get("mode") in ("holding","holding_tail")) and current >= self.state.get("next_equity",0):
             eq = snapshot(self.gateway,ledger,self.until//1000)
             self.state.update(initial_usd=eq["initial_usd"], latest_usd=eq["usd"],
                               delta_usd=eq["delta"],review_at=eq["initial_ts"]+3*86400000,
                               next_equity=current+3600000)
-            if review_due or not self.state.get("baseline_sent"):
-                tag = "三天复盘" if review_due else "起始资金"
-                total = dec(eq["usd"] if review_due else eq["initial_usd"])
-                body = f"账户权益 {total:,.2f} 美元"
-                if review_due:
-                    body += f"，较起始 {dec(eq['delta']):+,.2f} 美元。策略成交 {eq['strategy_fills']} 笔"
-                notice = Notification.create(["OKX_DEMO",uid,self.until,tag],"模拟 BTC · "+tag,body,ttl=3600)
-                if self.service.publish(notice) or self.service.store.rows(notice.event_id):
-                    self.state["review_sent" if review_due else "baseline_sent"] = notice.short_id
         pending_notifications(ledger, self.service)
         if trade:
             report = reconcile(self.gateway, ledger, trade, manage=True)
@@ -196,18 +183,6 @@ def main():
                 state["errors"] += 1
                 mode,detail = "error", f"{type(exc).__name__}: {exc}"
                 log.warning("OKX_DEMO_WATCH %s", detail)
-            changed = mode != state.get("mode")
-            day = datetime.now(timezone.utc).date().isoformat()
-            daily = day != state.get("digest_date")
-            if changed or daily or state.get("retry_notice"):
-                seq = state.get("transition",0)+int(changed)
-                title = {"unfunded":"模拟 USDC 不足","scanning":"正在盯盘","holding":"已对冲持仓","holding_tail":"已对冲，剩余现货尾差",
-                         "attention":"需要核对敞口","finished":"本轮结束","paused":"已暂停开仓",
-                         "error":"监控异常","closed":"已结清"}[mode]
-                n = Notification.create(["OKX_DEMO_watch",args.until,seq,mode,day],
-                    f"模拟 BTC · {title}", f"{args.contract}\n{detail}\n已完成 {state['cycles']} 次检查",ttl=3600)
-                sent = service.publish(n) or bool(service.store.rows(n.event_id))
-                state.update(transition=seq,digest_date=day,notice=n.short_id,retry_notice=not sent)
             state.update(mode=mode,detail=detail,pid=os.getpid(),heartbeat=int(time.time()))
             save(STATUS,state)
             try:

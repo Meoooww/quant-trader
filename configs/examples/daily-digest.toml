@@ -1,0 +1,54 @@
+# 仅提供信息。IPO 自动抓取三地公开日历，其余名单和重点由用户指定；不做投资判断。
+# 复制至 configs/local/daily-digest.toml；预览后启用。现有通知凭据仍在 notifications.toml。
+# 仅控制自动推送；手动 daily-digest send 每次都会重新抓取并发送。
+enabled = false
+send_time = "08:00"
+timezone = "Asia/Shanghai"
+
+# 自动查询香港、内地（沪深北）、美国 IPO。日期按源站，范围按配置时区的今天计算。
+[ipo_calendar]
+markets = ["HK", "CN", "US"]
+days_back = 7
+days_ahead = 14
+# 只显示窗口内的申购和上市，分两段换行；每段按 HK、US、CN 排列。
+# markets = [] 可关闭 IPO 自动抓取。长消息自动分条发送。
+# 只匹配用户填写的代码加星，不自动选重点，也不改变顺序。例如 ["HK:00977"]。
+focus = []
+
+# 以下是其他类别的配置示例。
+
+[[crypto]]
+name = "BTC"
+symbol = "BTC-USDT"
+provider = "okx"
+currency = "USDT"
+focus = false
+
+[[indices]]
+name = "纳指"
+symbol = "^IXIC"
+provider = "yahoo"
+focus = false
+
+[[stocks]]
+name = "NVDA"
+symbol = "NVDA"
+provider = "yahoo"
+currency = "USD"
+focus = false
+
+[[stocks]]
+name = "PDD"
+symbol = "PDD"
+provider = "yahoo"
+currency = "USD"
+focus = false
+
+[[stocks]]
+name = "MU"
+symbol = "MU"
+provider = "yahoo"
+currency = "USD"
+focus = false
+
+# SPCX 在需求中是占位示例，确认实际证券及行情代码后再添加，程序不猜测映射。

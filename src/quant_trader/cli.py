@@ -3,13 +3,29 @@ import sys
 
 
 def main():
+    if sys.argv[1:2] == ["daily-digest"]:
+        from quant_trader.notifications.digest_config import DEFAULT_CONFIG
+        from quant_trader.notifications.daily_digest import run
+        parser = argparse.ArgumentParser(description="每日信息通知；IPO 自动采集，重点由配置指定")
+        parser.add_argument("action", choices=("preview", "ipo", "once", "send", "watch", "status"),
+                            help="预览 / IPO完整日历 / 到点发送一次 / 每次手动抓取并发送 / 定时运行 / 查看记录")
+        parser.add_argument("--config", default=DEFAULT_CONFIG, help="daily-digest.toml 路径")
+        parser.add_argument("--notification-config", help="复用的 notifications.toml 路径")
+        parser.add_argument("--offline", action="store_true", help="仅 preview/ipo：不联网抓取")
+        parser.add_argument("--wait", type=int, default=15, help="单次运行等待投递秒数，1–120")
+        args = parser.parse_args(sys.argv[2:])
+        if args.offline and args.action not in {"preview", "ipo"}:
+            parser.error("--offline 仅用于 preview 或 ipo")
+        if not 1 <= args.wait <= 120:
+            parser.error("--wait 必须介于 1–120")
+        raise SystemExit(run(args))
     if sys.argv[1:2] == ["cross-spot"]:
         from quant_trader.execution.cross_spot import main as cross_spot
         return cross_spot(sys.argv[2:])
     if sys.argv[1:2] == ["binance"]:
         from quant_trader.execution.binance_commands import main as binance
         return binance(sys.argv[2:])
-    parser = argparse.ArgumentParser(epilog="币安账户命令见 binance --help，跨平台双腿见 cross-spot --help")
+    parser = argparse.ArgumentParser(epilog="币安账户见 binance --help，跨平台双腿见 cross-spot --help，每日通知见 daily-digest --help")
     modes = parser.add_mutually_exclusive_group()
     modes.add_argument("--binance-depth", choices=("BTCUSDT", "PAXGUSDT"),
                        help="读取指定币安现货交易对的五档公开盘口")

@@ -18,6 +18,18 @@ class BasisAcceptance(unittest.TestCase):
         self.addCleanup(tmp.cleanup)
         self.ledger = Ledger(Path(tmp.name) / "paper.sqlite3")
 
+    def test_zero_fill_rejection_and_close_are_silent(self):
+        plan, spot, future = sample()
+        self.ledger.decide("empty", "demo", plan, spot, future, START)
+        for leg in ("spot", "future"):
+            self.ledger.record("empty", leg, "status", START,
+                               oid=client_id("empty", leg), status="rejected")
+        self.ledger.record("empty", "closed", "close", START, fx="1")
+        service = Mock()
+        self.ledger.publish(service, "empty")
+        service.publish.assert_not_called()
+        self.assertFalse(any(e["notice"] for e in self.ledger.inspect("empty")["events"]))
+
     def test_executable_depth_and_actual_settlement(self):
         report = replay(self.ledger, "normal")
         self.assertEqual([report["decision"][k] for k in ("spot_avg", "future_avg", "net_usd", "edge_usd")],

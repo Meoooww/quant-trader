@@ -301,6 +301,10 @@ class Ledger:
                 raise ValueError("交易未开始或已结束")
             message = state.apply(kind, data, ts)
             notice = None
+            # Confirmed zero-fill cancellations/rejections and empty closes stay in the ledger only.
+            if kind == "close" or (kind == "status" and data["status"] in ("rejected", "cancelled")):
+                if not any(order["filled"] for order in state.orders.values()):
+                    message = None
             if message:
                 n = Notification.create([row["scope"], trade, key],
                     {"risk":"模拟 BTC · 敞口核对", "paired":"模拟 BTC · 双腿已配平", "close":"模拟 BTC · 已退出空仓"}.get(kind, f"模拟 BTC · {stamp(state.plan['expiry'])[:10]}"),

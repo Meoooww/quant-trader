@@ -1,6 +1,4 @@
-# quant-trader · OKX 模拟交易
 
-## 模拟盘和实盘的 API Key 从哪里获取
 
 同一个欧易账号可以进入模拟盘和实盘。每个环境分别创建一套凭据，每套包含 API Key、Secret Key 和创建时自己设置的 Passphrase。
 
@@ -17,10 +15,9 @@
    curl --proxy http://127.0.0.1:7890 -fsS --max-time 10 https://www.okx.com/cdn-cgi/trace | awk -F= '$1=="ip" {print $2}'
    ```
 
-
 两处创建入口见[欧易 API 常见问题](https://www.okx.com/zh-hans/help/api-faq)。
 
-## Quickstart：在这台 Mac 配置 OKX 模拟盘
+### 写入配置
 
 1. 在创建页面填写备注名，例如 `quant-trader-demo`。为这把 API Key 设置一个专用口令（Passphrase），保存到密码管理器。之后访问 API 时会用到这个口令。
 2. 按本项目后续要下模拟单的用途，选择「读取」和「交易」。完成页面要求的身份验证，复制生成的 API Key 和 Secret Key。[OKX 凭据与权限说明](https://www.okx.com/docs-v5/en/#overview-api-key-creation)
@@ -59,9 +56,3 @@
    本机文件的 `[network]` 表可设置 `account_config_retries = 3`，允许值为 0 至 3，缺省为 3。修改后在网关进程下次启动时生效。可参考[配置模板](../../configs/examples/okx-demo.toml)。
 
    这个参数仅用于 `GET /api/v5/account/config`。遇到连接中断或超时时，网关在首次请求开始后的 8 秒内按递增间隔重新签名并发起重试。设为 3 时最多共请求 4 次。证书校验失败和交易所返回的错误直接上报。每次重试记入 `var/logs/runtime.log`，盯盘任务在查询最终失败时按原规则告警。下单回报未知时按原委托核对。
-
-## 验证
-
-http://127.0.0.1:18765/
-
-## 持续盯盘 - 期现套利

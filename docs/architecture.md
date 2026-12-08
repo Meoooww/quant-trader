@@ -14,7 +14,7 @@ Python 包采用源码可编辑安装。应用日志和后台进程的标准输�
 
 | 位置 | 职责 |
 | --- | --- |
-| `src/quant_trader/notifications/` | 订阅订单事件、生成通知、去重、待发存储、重试；`channels/` 放 Pushover |
+| `src/quant_trader/notifications/` | 订阅订单事件、每日通知配置和调度、生成通知、去重、待发存储、重试；`channels/` 放 Pushover |
 | `src/quant_trader/execution/` | 跨策略执行协调、订单核对等新增业务规则 |
 | `src/quant_trader/risk/` | 下单前限制与暂停交易规则 |
 | `src/quant_trader/portfolio/` | 组合目标和资金分配 |
@@ -30,6 +30,8 @@ Python 包采用源码可编辑安装。应用日志和后台进程的标准输�
 模拟盘和实盘复用策略代码，通过配置选择账户和网关；运行数据按环境、账户、策略实例隔离。迁移已有状态时需单独核对账户、持仓与未完成订单。
 
 未来测试按被测模块组织；需要联网或下单的检查与离线测试分开，显式手动启动。
+
+每日通知通过 `cli.py` 进入 `notifications/daily_digest.py`。IPO 由 `data/ipo_calendar.py` 自动采集香港、内地、美国公开日历，`notifications/ipo_digest.py` 按日程生成摘要，不判断投资价值；其他名单和重点仍取自用户配置。`data/digest_quotes.py` 负责公开行情及时间、币种校验，不依赖交易网关；通知模块负责固定格式、定时和每日去重。推送原文直接保存在独立的 `notifications/daily-digest` 通知账本，看板只读原文并提供 IPO 源站链接；完整 IPO 查询按需重取公开日历，不另建行情数据库。操作见[每日通知手册](runbooks/每日通知.md)。
 
 ## 运行数据目录：长期约定
 

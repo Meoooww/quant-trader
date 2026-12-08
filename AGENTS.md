@@ -15,7 +15,7 @@
 | `src/quant_trader/strategies/` | 交易策略 |
 | `src/quant_trader/gateways/` | 按券商组织的自有网关及兼容修复 |
 | `src/quant_trader/monitoring/` | 日志、心跳、健康检查 |
-| `src/quant_trader/notifications/` | 通知事件、去重、待发记录与重试；`channels/` 放发送通道 |
+| `src/quant_trader/notifications/` | 通知事件、每日通知配置和调度、去重、待发记录与重试；`channels/` 放发送通道 |
 | `src/quant_trader/execution/` | 跨策略执行协调、订单核对 |
 | `src/quant_trader/risk/` | 下单前限制与交易暂停规则 |
 | `src/quant_trader/portfolio/` | 组合目标和资金分配 |
@@ -45,6 +45,8 @@
 | `logs/` | 程序报错、启动和退出 | `runtime.log`、归档和各服务的标准输出、错误日志。 |
 
 扫描明细保留 7 天，每日汇总长期保存。不要重建旧顶层目录、设置双写或从目录是否存在猜测账本位置。迁移快照置于项目的 `.runtime-backups/`（不进 Git），不作为运行数据源。完整设计见[长期目录约定](docs/architecture.md#运行数据目录长期约定)。
+
+每日通知的原文和投递状态存于 `services/notifications/daily-digest/notifications.sqlite3`，独立后台启动清单存于 `services/daily-digest/main/`；看板只读原文。IPO 从香港、内地、美国的公开日历自动采集，其他名单、市场范围和重点标记由用户在 `configs/local/daily-digest.toml` 维护；仅按日程展示，不实现投资分类、评级或申购判断。
 
 ## 模块边界
 

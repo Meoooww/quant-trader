@@ -26,7 +26,7 @@ def run_ui(nvda_paper=False, preview=False, notification_config=None):
         try:
             get_database()
         except ModuleNotFoundError as exc:
-            raise SystemExit("CTA 数据库依赖缺失，请按 README.md 安装 vnpy_sqlite") from exc
+            raise SystemExit("CTA 数据库依赖缺失，请按 富途模拟盘.md 安装 vnpy_sqlite") from exc
 
     qapp = create_qapp()
     event_engine = EventEngine()
