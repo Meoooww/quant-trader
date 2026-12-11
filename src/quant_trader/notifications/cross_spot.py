@@ -44,7 +44,8 @@ def btc_notice(record, retro=False):
     if state == "attention" and record.get("attention_reason"):
         identity.append(record["attention_reason"])
     return Notification.create(identity,title,body+"\n交易 "+record["id"],
-                               priority=int(state == "attention"))
+                               priority=int(state == "attention"),
+                               category="alert" if state == "attention" else "trade")
 
 
 class CrossNotifications:
@@ -88,7 +89,8 @@ class CrossNotifications:
             trade = json.loads(raw)
             plan = next(p for p in trade["plans"] if p["buy"] == trade["buy"])
             body = f'{plan["buy"]} 买 / {plan["sell"]} 卖 {plan["qty"]} PAXG\n净损益 {Decimal(plan["net"]):+.6f} USDT'
-            notice = Notification.create(["cross-spot","PAXG-paper",row_id],"PAXG 跨平台 · 纸上成交",body)
+            notice = Notification.create(["cross-spot","PAXG-paper",row_id],"PAXG 跨平台 · 纸上成交",body,
+                                         category="trade")
             if not self.publish(notice):
                 break
             with db:

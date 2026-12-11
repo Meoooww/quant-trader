@@ -194,6 +194,22 @@ class NotificationsTest(unittest.TestCase):
             self.assertEqual(result.exception.retryable, retryable)
             self.assertNotIn("secret", str(result.exception))
 
+    def test_order_errors_are_categorized_without_changing_queue_ttl(self):
+        sink = Mock()
+        adapter = OrderNotifications(sink, "paper", ttl=60)
+        order = SimpleNamespace(gateway_name="FUTU_PAPER", status=SimpleNamespace(name="REJECTED"),
+                                vt_orderid="FUTU_PAPER.123", vt_symbol="NVDA.SMART",
+                                direction=SimpleNamespace(value="买入"), traded=0, volume=1)
+        adapter.on_order(SimpleNamespace(data=order))
+        adapter.on_submit_failed(SimpleNamespace(data=dict(gateway="FUTU_PAPER", attempt_id="1",
+            symbol="NVDA", direction="买入", volume=1, reason="failed")))
+        self.assertEqual(sink.publish.call_count, 2)
+        for call in sink.publish.call_args_list:
+            notice = call.args[0]
+            self.assertEqual(notice.category, "error")
+            self.assertEqual(notice.expires_at - notice.created_at, 60)
+            self.assertIsNone(notice.retention_seconds)
+
     def test_pushover_only_config_creates_single_delivery(self):
         path = Path(self.directory.name) / "config.toml"
         path.write_text('enabled=true\nenvironment="SIMULATE"\ngateway="FUTU_PAPER"\n'

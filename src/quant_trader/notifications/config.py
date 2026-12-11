@@ -44,9 +44,26 @@ def load_settings(path=DEFAULT_CONFIG):
     return Settings(database, account, ttl, credentials)
 
 
-def build_service(settings):
+def load_retention(path=None):
+    path = ROOT / "configs/local/arbitrage.toml" if path is None else Path(path)
+    if not path.exists():
+        return {}
+    with path.open("rb") as source:
+        config = tomllib.load(source)
+    policies = config.get("notifications", {}).get("retention_seconds", {})
+    if not isinstance(policies, dict):
+        raise ValueError("notifications.retention_seconds must be a category table")
+    for category, seconds in policies.items():
+        if not category.strip() or type(seconds) is not int or seconds < 0:
+            raise ValueError("notifications.retention_seconds requires nonnegative integer seconds")
+    return {category: seconds or None for category, seconds in policies.items()}
+
+
+def build_service(settings, *, retention_path=None):
     from .channels.pushover import PushoverChannel
     from .service import NotificationService
     from .store import Store
 
-    return NotificationService(Store(settings.database), {"pushover": PushoverChannel(**settings.pushover)})
+    retention = load_retention(retention_path)
+    return NotificationService(Store(settings.database), {"pushover": PushoverChannel(**settings.pushover)},
+                               retention=retention)

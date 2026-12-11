@@ -44,6 +44,9 @@ open -t /Users/a1-6/Documents/workplace/invest/quant-trader/configs/local/notifi
 | `token` | 创建应用，名称可填 `Quant Trader`，然后在应用详情页复制 **API Token/Key**。已有应用可直接打开详情页取值。[创建应用](https://pushover.net/apps/build) |
 | `device` | 在账号首页的 **Your Devices** 找到已登录 Pushover 的 iPhone，照填列表中的设备名称。[设备列表所在首页](https://pushover.net/) |
 
+
+
+
 ## 验证
 
 ### 验证消息推送
@@ -62,3 +65,7 @@ PYTHONPATH=src ../.venv/bin/python -m quant_trader --notify-test
 ```
 
 终端显示 `accepted` 表示 Pushover 已接受请求。手机显示相同短编号即完成验收。
+
+### 清空pushover消息
+
+Pushover 没有提供清空手机已收消息的发送端 API，无法用终端命令清空；请在手机 Pushover App 内删除。

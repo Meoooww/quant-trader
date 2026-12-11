@@ -1,4 +1,5 @@
 from pathlib import Path
+import json
 from tempfile import TemporaryDirectory
 import unittest
 import time
@@ -70,6 +71,7 @@ class BasisAcceptance(unittest.TestCase):
         self.assertEqual(r["position"]["exposure_btc"], 0)
         rejected = next(e for e in r["events"] if e["kind"]=="status")
         self.assertIn("0.04 BTC 多头未对冲", rejected["notice"])
+        self.assertEqual(json.loads(rejected["notice"])["category"], "error")
         self.assertEqual(r, replay(Ledger(self.ledger.path), "partial"))
 
     def test_margin_warning_and_liquidation(self):
@@ -78,6 +80,10 @@ class BasisAcceptance(unittest.TestCase):
         self.assertEqual(sum(bool(e["notice"]) for e in marks), 1)
         self.assertGreater(dec(marks[-1]["data"]["maintenance_gap"]), 0)
         self.assertTrue(r["position"]["liquidated"])
+        for event in r["events"]:
+            if event["notice"]:
+                category = "alert" if event["kind"] in ("mark", "liquidation") else "trade"
+                self.assertEqual(json.loads(event["notice"])["category"], category)
         self.assertEqual(r["position"]["exposure_btc"], dec(".1"))
         self.assertIsNone(r["position"]["settlement"])
 

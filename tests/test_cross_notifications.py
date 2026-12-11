@@ -17,6 +17,7 @@ class CrossNotificationsTest(unittest.TestCase):
         self.assertIn("0.0000001 BTC", notice.body)
         self.assertNotIn("双腿成交", notice.title)
         self.assertNotIn("已配平", notice.body)
+        self.assertEqual(notice.category, "trade")
 
     def test_backfill_restart_and_paper_cursor(self):
         with TemporaryDirectory() as tmp, sqlite3.connect(":memory:") as db:
@@ -65,5 +66,6 @@ class CrossNotificationsTest(unittest.TestCase):
             self.assertEqual(len({n.event_id for n in notices}), 3)
             self.assertIn("估算", notices[1].body)
             self.assertIn("尾差超限", notices[2].body)
+            self.assertEqual([n.category for n in notices], ["alert", "trade", "alert"])
             worker.collect(db)
             self.assertEqual(worker.service.publish.call_count, 3)

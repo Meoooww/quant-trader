@@ -306,9 +306,15 @@ class Ledger:
                 if not any(order["filled"] for order in state.orders.values()):
                     message = None
             if message:
+                category = "trade"
+                if kind in ("risk", "mark", "liquidation") or (kind == "status" and data["status"] == "unknown"):
+                    category = "alert"
+                elif kind == "status" and data["status"] == "rejected":
+                    category = "error"
                 n = Notification.create([row["scope"], trade, key],
                     {"risk":"模拟 BTC · 敞口核对", "paired":"模拟 BTC · 双腿已配平", "close":"模拟 BTC · 已退出空仓"}.get(kind, f"模拟 BTC · {stamp(state.plan['expiry'])[:10]}"),
-                    f"{stamp(ts)} {message}\n交易 {trade} {data.get('oid','')}", priority=int(kind == "risk"))
+                    f"{stamp(ts)} {message}\n交易 {trade} {data.get('oid','')}", priority=int(kind == "risk"),
+                    category=category)
                 notice = n.to_json()
             self._insert(db, trade, key, kind, ts, data, notice)
             if kind == "close":

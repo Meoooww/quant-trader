@@ -2,6 +2,7 @@ enabled = false
 environment = "SIMULATE"
 gateway = "FUTU_PAPER"
 account = "REPLACE_WITH_STABLE_ACCOUNT_ALIAS"
+# 待发队列发送有效期，非手机端保留时长；后者在 arbitrage.toml 中配置。
 ttl_seconds = 300
 
 [pushover]

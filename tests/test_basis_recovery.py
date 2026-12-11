@@ -122,6 +122,9 @@ class RecoveryTests(unittest.TestCase):
         service.publish.assert_not_called()
         risk_alarm(self.ledger,"42",service,START+15000)
         self.assertEqual(service.publish.call_args.args[0].priority,1)
+        self.assertEqual(service.publish.call_args.args[0].category, "alert")
+        notice = service.publish.call_args.args[0]
+        self.assertEqual(notice.expires_at - notice.created_at, 90)
 
     def test_size_from_budget_and_depth_includes_btc_fee(self):
         self.p.update(spot_min="0.00001",spot_step="0.00000001",leverage="3",
