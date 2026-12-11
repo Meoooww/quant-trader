@@ -46,7 +46,7 @@ def record(path, asset, qty, result, evidence=None):
                   positive=positive+excluded.positive, inventory_missed=inventory_missed+excluded.inventory_missed,
                   fills=fills+excluded.fills,errors=errors+excluded.errors,
                   best=CASE WHEN best IS NULL OR excluded.best>best THEN excluded.best ELSE best END""",
-                (day,asset,ts,1,int(bool(profitable)),int(bool(missed)),filled,int(result["action"]=="error"),best))
+                (day,asset,ts,1,int(bool(profitable)),int(bool(missed)),filled,int(result["action"]=="error" or bool(result.get("error"))),best))
             db.execute("DELETE FROM scans WHERE ts<?",(int((when-timedelta(days=7)).timestamp()*1000),))
 
 

@@ -18,6 +18,43 @@ except ModuleNotFoundError as exc:
 
 @unittest.skipUnless(DemoGateway, "install okx-demo extra")
 class DemoTests(unittest.TestCase):
+    @patch("quant_trader.execution.okx_demo.residual_tolerance", return_value=dec("0.01"))
+    def test_verified_fee_tail_still_records_mark_without_trading(self, tolerance):
+        from quant_trader.execution.basis_ledger import client_id
+        plan, spot, future = sample()
+        plan.update(currency="USDC", capital="8100", spot="BTC-USDC", contract="BTC-USD_UM-261225",
+                    spot_baseline="1", sizing="cash-depth", fee_type="0",
+                    spot_order_qty="0.10010011", spot_step="0.00000001", spot_min="0.00001")
+        spot["asks"] = [["60000", "1"]]
+        with TemporaryDirectory() as tmp:
+            ledger = Ledger(Path(tmp)/"demo.db")
+            result = ledger.decide("tail", "OKX_DEMO/11", plan, spot, future, START)
+            self.assertFalse(result["reason"])
+            ledger.record("tail", "spot-fill", "fill", START, oid=client_id("tail", "spot"),
+                          qty="0.10010011", px="60000", fee="0.00010010011", fee_ccy="BTC")
+            ledger.record("tail", "future-fill", "fill", START, oid=client_id("tail", "future"),
+                          qty=str(dec(plan["qty"])/dec(plan["btc_per_contract"])),
+                          px="60600", fee="1", fee_ccy="USDC")
+            gw = Mock()
+            gw.account.return_value = dict(uid="11", pending=[], balance={"BTC":{"cashBal":"1.10000000989"}},
+                positions=[dict(pos=str(-dec(plan["qty"])/dec(plan["btc_per_contract"])),
+                                margin="1000", upl="10", mmr="10", markPx="60500", uTime=str(START))])
+            gw.book.return_value = {"bids":[["60100","1"]]}
+            with patch("quant_trader.execution.okx_demo.now_ms", return_value=START+1000):
+                report = reconcile(gw, ledger, "tail")
+            self.assertEqual([e["data"]["spot_px"] for e in report["events"] if e["kind"] == "mark"], ["60100"])
+            gw.order.assert_not_called()
+            check = next(e["data"] for e in reversed(report["events"]) if "fee_tail" in e["data"])
+            self.assertTrue(check["fee_tail"])
+            self.assertEqual(check["residual_tolerance_usd"], "0.01")
+            self.assertFalse(any(e["kind"] == "risk" for e in report["events"]))
+            tolerance.return_value = dec(0)
+            with patch("quant_trader.execution.okx_demo.now_ms", return_value=START+2000):
+                strict = reconcile(gw, ledger, "tail")
+            check = next(e["data"] for e in reversed(strict["events"]) if "fee_tail" in e["data"])
+            self.assertFalse(check["fee_tail"])
+            self.assertTrue(any(e["kind"] == "risk" for e in strict["events"]))
+
     @patch("quant_trader.gateways.okx.basis_demo.time.sleep")
     @patch("quant_trader.gateways.okx.basis_demo.requests.request")
     def test_account_read_recovers_from_tls_eof(self, request, sleep):
@@ -125,7 +162,7 @@ class DemoTests(unittest.TestCase):
             return [dict(instId=inst,ordId=oid,side=side,tradeId="123",ts=START,fillPx=px,
                          fillSz=qty,fee="-1",feeCcy="USDC")]
         gw.api.side_effect=api
-        gw.account.return_value=dict(pending=[],positions=[],balance={"BTC":{"cashBal":"1.1"}})
+        gw.account.return_value=dict(uid="11", pending=[],positions=[],balance={"BTC":{"cashBal":"1.1"}})
         with TemporaryDirectory() as tmp, patch("quant_trader.execution.okx_demo.DEMO_BUDGET_USD", dec(10000)), patch("quant_trader.execution.basis_recovery.now_ms",return_value=START), patch("quant_trader.execution.okx_demo.now_ms",return_value=START), patch(
               "quant_trader.execution.okx_demo.load_benchmark",return_value={"rate":"0.0365"}):
             ledger=Ledger(Path(tmp)/"demo.db")

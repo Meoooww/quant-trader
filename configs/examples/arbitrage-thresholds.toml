@@ -1,0 +1,18 @@
+# 每笔单独判断，不累计历史尾差；0 只接受零尾差。
+# 跨平台剩余现货价值 <= 阈值可保留；期现及跨平台超卖沿用严格小于阈值。
+# 两种策略分别配置，互不共用。缺少配置时按 0 处理。
+[basis]
+residual_tolerance_usd = "0.01"
+
+[cross_spot]
+residual_tolerance_usdt = "0.01"
+
+# 每笔自动恢复的总亏损上限和最多新补单次数；人工 recover 可单次指定亏损上限。
+recovery_max_loss_usdt = "0.10"
+recovery_max_attempts = 3
+
+# 手机端发送后的保留秒数；0 或未配置类别表示长期保留。
+# 与 notifications.toml 的待发队列 ttl_seconds 无关；重启通知所属进程后生效。
+[notifications.retention_seconds]
+error = 86400
+alert = 86400

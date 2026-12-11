@@ -1,4 +1,5 @@
 """Replay the incident, partial hedges, and a lost response during recovery."""
+import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
@@ -11,6 +12,7 @@ from quant_trader.execution.basis_replay import sample, START
 from quant_trader.execution.basis_watch import risk_alarm
 from quant_trader.execution.okx_demo import reconcile, residual_tolerance
 from quant_trader.gateways.okx.basis_demo import DemoError
+from quant_trader.runtime_paths import RuntimePaths
 from quant_trader.strategies.btc_basis import dec, number
 
 
@@ -19,6 +21,10 @@ class RecoveryTests(unittest.TestCase):
         tmp = TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.path = Path(tmp.name) / "basis.db"
+        self.paths = RuntimePaths(Path(tmp.name))
+        accounting_paths = patch("quant_trader.execution.basis_accounting.PATHS", self.paths)
+        accounting_paths.start()
+        self.addCleanup(accounting_paths.stop)
         self.ledger = Ledger(self.path)
         self.p, self.spot, self.future = sample()
         self.p.update(spot="BTC-USDC", currency="USDC", spot_baseline="0")
@@ -78,7 +84,7 @@ class RecoveryTests(unittest.TestCase):
                 spot += delta
             else:
                 short += delta
-        return dict(balance={"BTC":{"cashBal":number(spot)}},positions=[{"pos":number(short)}] if short else [],pending=[])
+        return dict(uid="42", balance={"BTC":{"cashBal":number(spot)}},positions=[{"pos":number(short)}] if short else [],pending=[])
 
     def seed(self, spot, future):
         self.ledger.decide(self.trade,"OKX_DEMO/42",self.p,self.spot,self.future,START)
@@ -125,6 +131,9 @@ class RecoveryTests(unittest.TestCase):
         service.publish.assert_not_called()
         risk_alarm(self.ledger,"42",service,START+15000)
         self.assertEqual(service.publish.call_args.args[0].priority,1)
+        self.assertEqual(service.publish.call_args.args[0].category, "alert")
+        notice = service.publish.call_args.args[0]
+        self.assertEqual(notice.expires_at - notice.created_at, 90)
 
     def test_size_from_budget_and_depth_includes_btc_fee(self):
         self.p.update(spot_min="0.00001",spot_step="0.00000001",leverage="3",
@@ -173,7 +182,7 @@ class RecoveryTests(unittest.TestCase):
             self.ledger.record(self.trade, "exit-fill", "fill", START+4,
                                oid=oid, qty=qty, px="60000", fee="0", fee_ccy="USDC")
         self.g.account.side_effect = None
-        self.g.account.return_value = dict(balance={"BTC":{"cashBal":tail}}, positions=[], pending=[])
+        self.g.account.return_value = dict(uid="42", balance={"BTC":{"cashBal":tail}}, positions=[], pending=[])
 
     def test_confirmed_dust_releases_trade_silently_and_preserves_quantity(self):
         self.tolerance.return_value = dec("0.01")
@@ -247,27 +256,118 @@ class RecoveryTests(unittest.TestCase):
         self.tolerance.return_value = dec("0.0001")
         self.cycle()
         risk_alarm(self.ledger, "42", service, self.tick)
+        service.publish.assert_not_called()
+        risk_alarm(self.ledger, "42", service, self.tick + 15000)
         service.publish.assert_called_once()
 
-    def test_stale_price_cannot_accept_tail(self):
+    def test_tail_uses_cash_flow_reference_without_index_request(self):
         self.tolerance.return_value = dec("0.01")
         self.seed_recovery_tail()
-        self.g.api.side_effect = lambda *a, **kw: [{"idxPx":"60000", "ts":str(self.tick-60000)}]
-        with self.assertRaisesRegex(ValueError, "估值过期"):
-            self.cycle()
-        self.assertEqual(self.ledger.active("OKX_DEMO/42"), self.trade)
+        self.g.api.side_effect = AssertionError("No index request expected")
+        report = self.cycle()
+        check = next(e["data"] for e in reversed(report["events"]) if "matches" in e["data"])
+        self.assertEqual(check["residual_price_usd"], "60000")
+        self.assertEqual(report["events"][-1]["kind"], "residual")
+        self.g.api.assert_not_called()
+
+    def test_mark_price_and_trade_fx_are_used_when_higher_than_cash_reference(self):
+        self.p["fx"] = "0.99"
+        self.tolerance.return_value = dec("0.01")
+        self.seed_recovery_tail("0.05000001")
+        self.ledger.record(self.trade, "future-fill", "fill", START+5,
+                           oid=client_id(self.trade, "future"), qty="5", px="61000", fee="0", fee_ccy="USDC")
+        self.g.account.return_value["positions"] = [{"pos":"-5", "markPx":"70000"}]
+        report = self.cycle()
+        check = next(e["data"] for e in reversed(report["events"]) if "matches" in e["data"])
+        self.assertEqual(dec(check["residual_price_usd"]), dec("69300"))
+        self.assertEqual(dec(check["residual_usd"]), dec("0.000693"))
+        self.assertTrue(check["fee_tail"])
+        self.g.api.assert_not_called()
+
+    def test_attributed_cross_sale_allows_dust_exit_without_changing_strategy_pnl(self):
+        self.tolerance.return_value = dec("0.01")
+        self.p["spot_baseline"] = "1"
+        self.seed_recovery_tail()
+        before = self.ledger.state(self.trade)
+        directory = self.paths.cross_journal("demo")
+        directory.mkdir(parents=True)
+        record = dict(id="cross-trade", asset="BTC", accounts={"okx":"42"},
+                      plan={"sell":"okx"}, attempted=[], orders={},
+                      recoveries=[dict(side="sell", order={"order":"cross-recovery"})])
+        path = directory/"cross-trade.json"
+        original = json.dumps(record)
+        path.write_text(original)
+        self.g.account.return_value["balance"]["BTC"]["cashBal"] = "0.99988012989"
+        def bills(route, params, **kwargs):
+            self.assertEqual(route, "account/bills-archive")
+            return [dict(billId="bill", ordId="cross-recovery", ccy="BTC", instType="SPOT",
+                         instId="BTC-USDT", type="2", ts=str(START+10), balChg="-0.00011988")]
+        self.g.api.side_effect = bills
+        report = self.cycle()
+        check = next(e["data"] for e in reversed(report["events"]) if "matches" in e["data"])
+        self.assertEqual(check["cross_spot_bills"][0]["trade"], "cross-trade")
+        self.assertEqual(check["cross_spot_bills"][0]["source"], "recovery")
+        self.assertEqual(check["cross_spot_change"], "-0.00011988")
+        self.assertTrue(check["residual_accepted"])
+        self.assertEqual(report["events"][-1]["kind"], "residual")
+        self.assertIsNone(self.ledger.active("OKX_DEMO/42"))
+        after = Ledger(self.path).state(self.trade)
+        self.assertEqual((after.spot_flow, after.future_pnl, after.fees),
+                         (before.spot_flow, before.future_pnl, before.fees))
+        self.assertEqual(after.spot, dec("0.00000000989"))
+        self.assertEqual(path.read_text(), original)
+        self.g.order.assert_not_called()
+        self.p["spot_baseline"] = "0.99988012989"
+        self.spot["ts"] = self.future["ts"] = self.tick+1
+        decision = self.ledger.decide("next", "OKX_DEMO/42", self.p, self.spot, self.future, self.tick+1)
+        self.assertFalse(decision["reason"])
+        self.assertEqual(self.ledger.active("OKX_DEMO/42"), "next")
+
+    def test_cross_strategy_sale_is_excluded_but_unexplained_change_still_blocks(self):
+        self.seed(".1", "10")
+        self.cycle()
+        self.g.account.side_effect = None
+        self.g.account.return_value = dict(uid="42", balance={"BTC":{"cashBal":"0.09988012"}},
+                                           positions=[{"pos":"-10"}], pending=[])
+        with patch("quant_trader.execution.okx_demo.cross_spot_changes",
+                   return_value=(dec("-0.00011988"), [{"billId":"proof"}])) as changes:
+            report = self.cycle()
+            check = next(e["data"] for e in reversed(report["events"]) if "matches" in e["data"])
+            self.assertTrue(check["verified_pair"])
+            self.assertEqual(check["account_spot_change"], "0.09988012")
+            self.assertEqual(check["cross_spot_change"], "-0.00011988")
+            self.assertEqual(check["spot_btc"], "0.1")
+            self.g.order.assert_not_called()
+            self.g.account.return_value["balance"]["BTC"]["cashBal"] = "0.09"
+            report = self.cycle()
+            check = next(e["data"] for e in reversed(report["events"]) if "matches" in e["data"])
+            self.assertFalse(check["matches"])
+            self.g.order.assert_not_called()
+            # Equal account totals can hide a cross sale offset by an unknown deposit.
+            self.g.account.return_value["balance"]["BTC"]["cashBal"] = "0.1"
+            report = self.cycle()
+            check = next(e["data"] for e in reversed(report["events"]) if "matches" in e["data"])
+            self.assertFalse(check["matches"])
+            self.g.order.assert_not_called()
+            changes.side_effect = TimeoutError()
+            with self.assertRaises(TimeoutError):
+                self.cycle()
+            self.g.order.assert_not_called()
+            self.g.account.return_value["uid"] = "wrong-account"
+            with self.assertRaisesRegex(ValueError, "所属账户"):
+                self.cycle()
 
 
 class ToleranceConfigTests(unittest.TestCase):
     def test_load_validate_and_reread_config(self):
-        with TemporaryDirectory() as tmp, patch("quant_trader.execution.okx_demo.ROOT", Path(tmp)):
-            path = Path(tmp)/"configs/local/okx-demo.toml"
-            self.assertEqual(residual_tolerance(), 0)
-            path.parent.mkdir(parents=True)
+        with TemporaryDirectory() as tmp, patch("quant_trader.execution.arbitrage_thresholds.CONFIG", Path(tmp)/"arbitrage.toml"):
+            path = Path(tmp)/"arbitrage.toml"
+            self.assertEqual(residual_tolerance("basis"), 0)
+            path.parent.mkdir(parents=True, exist_ok=True)
             for value in ("0.01", "0.02", "0"):
                 path.write_text(f'[basis]\nresidual_tolerance_usd = "{value}"\n')
-                self.assertEqual(residual_tolerance(), dec(value))
+                self.assertEqual(residual_tolerance("basis"), dec(value))
             for value in ("-1", "NaN", "Infinity", "invalid"):
                 path.write_text(f'[basis]\nresidual_tolerance_usd = "{value}"\n')
                 with self.assertRaises(ValueError):
-                    residual_tolerance()
+                    residual_tolerance("basis")

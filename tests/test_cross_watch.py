@@ -29,3 +29,25 @@ class WatchTest(unittest.TestCase):
                 self.assertEqual(watch.btc_scan()["state"],"attention")
                 self.assertEqual(call.call_count,1)
                 self.assertEqual(call.call_args.args[0].action,"sync")
+
+    def test_canceled_sell_dispatches_recovery_instead_of_stalling(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.object(watch.spot,"DIRECTORY",Path(tmp)):
+            watch.spot.write(Path(tmp)/"original.json",{"id":"original","state":"attention",
+                                                       "mode":"open","source":"watch"})
+            with patch.object(watch.spot,"dispatch",return_value={"state":"paired"}) as call:
+                self.assertEqual(watch.btc_scan()["state"],"paired")
+                self.assertEqual(call.call_count,1)
+                self.assertEqual(call.call_args.args[0].action,"recover")
+                self.assertTrue(call.call_args.args[0].automatic)
+
+    def test_query_error_keeps_code_and_is_persisted(self):
+        from quant_trader.gateways.okx.basis_demo import DemoError
+        import json
+        with tempfile.TemporaryDirectory() as tmp, patch.object(watch.spot,"DIRECTORY",Path(tmp)):
+            path=Path(tmp)/"original.json"
+            watch.spot.write(path,{"id":"original","state":"attention"})
+            with patch.object(watch.spot,"dispatch",side_effect=DemoError("51603","private url")):
+                result=watch.btc_scan()
+            self.assertIn("51603",result["error"])
+            self.assertNotIn("private url",result["error"])
+            self.assertIn("51603",json.loads(path.read_text())["recovery_block"])

@@ -1,4 +1,5 @@
 import fcntl
+from dataclasses import replace
 import sys
 import threading
 import time
@@ -12,10 +13,11 @@ class WorkerAlreadyRunning(RuntimeError):
 
 
 class NotificationService:
-    def __init__(self, store, channels, max_attempts=5):
+    def __init__(self, store, channels, max_attempts=5, *, retention=None):
         self.store = store
         self.channels = channels
         self.max_attempts = max_attempts
+        self.retention = dict(retention or {})
         self.logger = get_logger()
         self.stop_event = threading.Event()
         self.threads = []
@@ -72,7 +74,8 @@ class NotificationService:
         self.logger.info("NOTIFICATION_ATTEMPT #%s channel=%s attempt=%s",
                          notification.short_id, channel, attempts)
         try:
-            receipt = self.channels[channel].send(notification)
+            outbound = replace(notification, retention_seconds=self.retention.get(notification.category))
+            receipt = self.channels[channel].send(outbound)
         except DeliveryError as exc:
             delay = min(5 * 2 ** (attempts - 1), 60)
             finished_at = now if fixed_clock else time.time()

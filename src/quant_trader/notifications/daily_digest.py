@@ -62,7 +62,7 @@ def make_notice(settings, body, now):
     midnight = datetime.combine(local.date() + timedelta(days=1), datetime.min.time(), settings.timezone)
     ttl = min(3600, midnight.timestamp() - now.timestamp())
     notice = Notification.create(["daily-digest", local.date().isoformat()],
-                                 "每日通知", "", ttl=ttl, now=now.timestamp())
+                                 "每日通知", "", ttl=ttl, now=now.timestamp(), category="daily_digest")
     return replace(notice, body=body)
 
 
@@ -151,7 +151,7 @@ def send_manual(settings, reader, ipo_reader, args):
     try:
         body = render_message(settings, reader, datetime.now(timezone.utc), ipo_reader)
         notice = Notification.create(["daily-digest", "manual", uuid4().hex],
-                                     "每日通知", "", ttl=3600)
+                                     "每日通知", "", ttl=3600, category="daily_digest")
         notice = replace(notice, body=body)
         if not digest_delivery.publish(service, notice) and not service.store.rows(notice.event_id):
             raise RuntimeError("手动通知写入失败")

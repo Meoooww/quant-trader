@@ -1,5 +1,7 @@
 """Serve the current OKX monitor page on this Mac."""
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import json
+import sqlite3
 
 from quant_trader.runtime_paths import PATHS
 
@@ -8,13 +10,23 @@ PAGE = PATHS.basis_watch / "dashboard.html"
 
 
 class Dashboard(BaseHTTPRequestHandler):
+    dynamic = False
+
     def do_GET(self):
         if self.path != "/":
             self.send_error(404)
             return
         try:
-            body = PAGE.read_bytes()
-        except OSError:
+            if self.dynamic:
+                from quant_trader.monitoring.okx_page import render_page
+                state = json.loads((PATHS.basis_watch / "status.json").read_text())
+                page = render_page(state)
+                if page is None:
+                    raise ValueError("No strategy account")
+                body = page.encode("utf-8")
+            else:
+                body = PAGE.read_bytes()
+        except (OSError, ValueError, KeyError, sqlite3.Error):
             self.send_error(503, "Dashboard unavailable")
             return
         self.send_response(200)

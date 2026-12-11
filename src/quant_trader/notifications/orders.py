@@ -44,7 +44,7 @@ class OrderNotifications:
                  format(float(order.traded), ".12g")],
                 f"模拟 · {order.vt_symbol} · {label}",
                 f"{direction} 累计成交 {order.traded:g}/{order.volume:g}\n订单 {order.vt_orderid}",
-                self.ttl)
+                self.ttl, category="error" if status == "REJECTED" else "trade")
             self.service.publish(notification)
         except Exception as exc:
             self.service.report(f"order_event_{type(exc).__name__}")
@@ -57,7 +57,7 @@ class OrderNotifications:
             notification = Notification.create(
                 ["SIMULATE", self.account, self.gateway, "submit_failed", data["attempt_id"]],
                 f"模拟 · {data['symbol']} · 提交失败",
-                f"{data['direction']} 数量 {data['volume']:g}\n{data['reason']}", self.ttl)
+                f"{data['direction']} 数量 {data['volume']:g}\n{data['reason']}", self.ttl, category="error")
             self.service.publish(notification)
         except Exception as exc:
             self.service.report(f"submit_event_{type(exc).__name__}")
@@ -66,4 +66,4 @@ class OrderNotifications:
 def sample_notification(sample_id=None, ttl=300):
     sample_id = sample_id or str(uuid4())
     return Notification.create(["TEST", sample_id], "测试 · NVDA · 模拟成交",
-                               "仅通知测试，不下单。买入累计成交 1/1", ttl)
+                               "仅通知测试，不下单。买入累计成交 1/1", ttl, category="test")

@@ -143,7 +143,7 @@ class Position:
             return (f"已核对空仓，净{'赚' if net >= 0 else '亏'} {number(abs(net))} 美元，"
                     f"比短债{'多' if net >= bond else '少'} {number(abs(net-bond))} 美元")
         elif kind == "residual":
-            if (self.pending or self.short or self.spot != dec(data["spot_btc"])
+            if (self.pending or self.short or self.spot <= 0 or self.spot != dec(data["spot_btc"])
                     or not 0 < dec(data["residual_usd"]) < positive(data["tolerance_usd"])):
                 raise ValueError("尾差尚未确认或超过限额")
         elif kind != "reconcile":
@@ -310,9 +310,15 @@ class Ledger:
                 if not any(order["filled"] for order in state.orders.values()):
                     message = None
             if message:
+                category = "trade"
+                if kind in ("risk", "mark", "liquidation") or (kind == "status" and data["status"] == "unknown"):
+                    category = "alert"
+                elif kind == "status" and data["status"] == "rejected":
+                    category = "error"
                 n = Notification.create([row["scope"], trade, key],
                     {"risk":"模拟 BTC · 敞口核对", "paired":"模拟 BTC · 双腿已配平", "close":"模拟 BTC · 已退出空仓"}.get(kind, f"模拟 BTC · {stamp(state.plan['expiry'])[:10]}"),
-                    f"{stamp(ts)} {message}\n交易 {trade} {data.get('oid','')}", priority=int(kind == "risk"))
+                    f"{stamp(ts)} {message}\n交易 {trade} {data.get('oid','')}", priority=int(kind == "risk"),
+                    category=category)
                 notice = n.to_json()
             self._insert(db, trade, key, kind, ts, data, notice)
             if kind in ("close", "residual"):

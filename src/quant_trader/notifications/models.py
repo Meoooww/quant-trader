@@ -16,6 +16,9 @@ class Notification:
     created_at: float
     expires_at: float
     priority: int = 0
+    category: str = "general"
+    # Mobile retention is independent of the queue's expires_at deadline.
+    retention_seconds: int | None = None
 
     @property
     def short_id(self):
@@ -25,13 +28,13 @@ class Notification:
         return json.dumps(asdict(self), ensure_ascii=False)
 
     @classmethod
-    def create(cls, identity, title, message, ttl=300, now=None, priority=0):
+    def create(cls, identity, title, message, ttl=300, now=None, priority=0, *, category="general"):
         now = time.time() if now is None else now
         encoded = json.dumps(identity, ensure_ascii=False, separators=(",", ":"))
         event_id = sha256(encoded.encode()).hexdigest()
         stamp = datetime.fromtimestamp(now, timezone.utc).isoformat(timespec="seconds")
         body = f"{message}\n本地接收 {stamp}\n#{event_id[:12]}"
-        return cls(event_id, title, body, now, now + ttl, priority)
+        return cls(event_id, title, body, now, now + ttl, priority, category)
 
 
 class DeliveryError(Exception):

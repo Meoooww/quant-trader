@@ -9,25 +9,16 @@ from uuid import uuid4
 import requests
 
 from quant_trader.execution.basis_ledger import Ledger, client_id
+from quant_trader.execution.basis_accounting import cross_spot_changes
 from quant_trader.execution.basis_recovery import ENTRY_MS, act, next_action, submit
 from quant_trader.execution.basis_sizing import size_pair
+from quant_trader.execution.arbitrage_thresholds import residual_tolerance, within_tolerance
 from quant_trader.gateways.okx.basis_demo import DemoError, now_ms
 from quant_trader.runtime_paths import PATHS, ROOT
 from quant_trader.strategies.btc_basis import DAY, dec, number, positive
 
 
 DEMO_BUDGET_USD = dec("1000")
-
-
-def residual_tolerance():
-    path = ROOT / "configs/local/okx-demo.toml"
-    if not path.exists():
-        return dec(0)
-    with path.open("rb") as source:
-        value = dec(tomllib.load(source).get("basis", {}).get("residual_tolerance_usd", "0"))
-    if value < 0:
-        raise ValueError("basis.residual_tolerance_usd 不能为负数")
-    return value
 
 
 def public_quote(gateway, contract=None):
@@ -202,29 +193,35 @@ def _reconcile(gateway, ledger, trade, *, manage):
             status = "unknown"
         ledger.record(trade,f"order:{oid}:{row['uTime']}:{status}","status",max(now_ms(),state.start),
                       oid=oid,status=status,reason=row.get("cancelSourceReason") or "")
+    account_at = now_ms()
     acct = gateway.account(plan["spot"],plan["contract"])
     state = ledger.state(trade)
-    actual_spot = dec(acct["balance"].get("BTC",{}).get("cashBal") or 0)-dec(plan["spot_baseline"])
+    raw_spot = dec(acct["balance"].get("BTC",{}).get("cashBal") or 0)-dec(plan["spot_baseline"])
+    uid = ledger.inspect(trade)["scope"].removeprefix("OKX_DEMO/")
+    if acct.get("uid") != uid:
+        raise ValueError("无法确认跨策略账单所属账户")
+    # Attribute known strategy flows even when unrelated changes happen to cancel out.
+    external, bills = cross_spot_changes(gateway, uid, state.start, account_at)
+    actual_spot = raw_spot - external
     actual_short = -sum((dec(p["pos"]) for p in acct["positions"]),dec(0))*dec(plan["btc_per_contract"])
     ts = now_ms()
     matches = state.spot == actual_spot and state.short == actual_short
     exposure = actual_spot - actual_short
     uncertain = bool(state.pending or acct["pending"] or not matches)
-    tolerance = residual_tolerance()
-    residual_usd = None
-    if not uncertain and exposure and tolerance:
-        quote = gateway.api("market/index-tickers", {"instId":"BTC-USD"}, private=False)[0]
-        if not 0 <= now_ms() - int(quote["ts"]) < 60000:
-            raise ValueError("BTC/USD 尾差估值过期")
-        price = positive(quote["idxPx"])
-        residual_usd = abs(exposure) * price
-        # Only this reconciled trade's remainder is valued; prior tails stay in its baseline.
-        state.plan.update(residual_tolerance_usd=number(tolerance), residual_price_usd=number(price))
-    accepted = residual_usd is not None and residual_usd < tolerance
+    tolerance = residual_tolerance("basis")
+    reference_px = abs(state.spot_flow) / state.spot if state.spot > 0 else dec(0)
+    reference_px = max([reference_px] + [dec(p.get("markPx") or 0) for p in acct["positions"]])
+    price_usd = reference_px * positive(plan["fx"])
+    residual_usd = abs(exposure) * price_usd
+    if not uncertain and price_usd > 0:
+        state.plan.update(residual_tolerance_usd=number(tolerance), residual_price_usd=number(price_usd))
+    accepted = bool(not uncertain and state.spot > 0 and state.short >= 0 and exposure
+                    and price_usd > 0 and within_tolerance(residual_usd, tolerance))
     ledger.record(trade,f"checked:{uuid4().hex}", "reconcile",ts, spot_btc=number(actual_spot),
                   short_btc=number(actual_short),pending=[o["ordId"] for o in acct["pending"]],
-                  matches=matches, residual_accepted=accepted,
-                  residual_usd=number(residual_usd) if residual_usd is not None else None,
+                  account_spot_change=number(raw_spot), cross_spot_change=number(external), cross_spot_bills=bills,
+                  matches=matches, residual_accepted=accepted, fee_tail=bool(accepted and actual_short),
+                  residual_usd=number(residual_usd), residual_price_usd=number(price_usd),
                   residual_tolerance_usd=number(tolerance),
                   verified_pair=bool(not uncertain and not exposure))
     if accepted and not actual_short:
