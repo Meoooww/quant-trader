@@ -42,6 +42,46 @@ class Base(unittest.TestCase):
 
 
 class ModelTest(Base):
+    def test_shared_valuation_applies_to_all_codes_and_overrides_stock_multiples(self):
+        overrides = {"methods": ["ah"], "pe_range": [99, 100], "pe_peers": ["HK.00001"]}
+        settings = replace(self.settings, valuation={"pe": D(12), "ps": D(1)},
+                           rules={"06800": overrides})
+        for code in ("06800", "01234"):
+            with self.subTest(code=code):
+                prospectus, prediction = deepcopy(self.p), deepcopy(self.pred)
+                prospectus["stock_code"] = prediction["data"]["stock_code"] = code
+                result = evaluate(IpoCandidate("HK", code, "示例公司"), prospectus,
+                                  prediction, settings, self.market, NOW)
+                self.assertEqual(result["status"], "ok")
+                self.assertEqual([v["method"] for v in result["valuations"]], ["pe", "ps"])
+                for value, multiple in zip(result["valuations"], (D(12), D(1))):
+                    self.assertEqual(value["inputs"]["multiple_low"], multiple)
+                    self.assertEqual(value["inputs"]["multiple_high"], multiple)
+                    self.assertEqual(value["inputs"]["multiple_source"], "全局统一假设")
+                    self.assertEqual(value["sale_price_low"], value["inputs"]["per_share_hkd"] * multiple)
+                self.assertNotIn("待配置估值同行", render([result]))
+        self.market.pe.assert_not_called()
+        self.assertEqual(overrides["pe_range"], [99, 100])
+
+    def test_shared_valuation_keeps_ps_when_company_is_loss_making(self):
+        self.settings = replace(self.settings, valuation={"pe": D(12), "ps": D(1)})
+        income = next(s for s in self.p["financial_view"]["statements"] if s["type"] == "income")
+        row = next(r for r in income["rows"] if r["key"] == "net_profit_attributable")
+        row["cells"] = [-1] * len(income["periods"])
+        result = self.evaluate()
+        self.assertEqual([v["method"] for v in result["valuations"]], ["ps"])
+        self.assertTrue(any(issue.startswith("PE：") for issue in result["issues"]))
+
+    def test_message_uses_each_stock_name_size_and_actual_deadline(self):
+        for name, end, cap, size in (("甲公司", "2026-12-15", 1_000_000, "小票"),
+                                     ("乙公司", "2026-12-18", 1_000_000_000, "大票")):
+            with self.subTest(name=name):
+                self.candidate = IpoCandidate("HK", "06800", name)
+                self.p["details"].update(offer_period_end=end, total_shares_post_ipo=cap)
+                body = render([self.evaluate()])
+                self.assertEqual(body.splitlines()[0], f"{size}：HK-{name}（{end[5:]}截止）")
+                self.assertEqual(len(body.splitlines()), 3)
+
     def test_actual_cibo_uses_margin_forecast_not_220_model(self):
         result = self.evaluate()
         self.assertEqual(result["size"], "大票")
@@ -195,6 +235,16 @@ class ValuationDataTest(Base):
 
 
 class FetchTest(Base):
+    def test_archive_captures_shared_valuation_values(self):
+        settings = replace(self.settings, valuation={"pe": D(12), "ps": D(1)})
+        report, _ = collect(settings, None, self.market, NOW, replay=FIXTURE)
+        self.assertEqual(report["settings"]["valuation"], {"pe": D(12), "ps": D(1)})
+        self.assertEqual(report["results"][0]["rule"]["multiple_source"], "全局统一假设")
+        self.assertTrue(report["body"].startswith(
+            "PE = 12，PS = 1\n（一手净利润采用非A+H估值，PE、PS为预设值）\n\n大票：HK-"))
+        self.assertTrue(render([], valuation={"pe": D("15.5"), "ps": D("2.0")}).startswith(
+            "PE = 15.5，PS = 2\n"))
+
     def test_retry_pacing_and_identity(self):
         session = Mock()
         bad = Mock(status_code=429, headers={"Retry-After": "3"})
@@ -309,6 +359,26 @@ class DeliveryTest(Base):
 
 
 class ConfigTest(Base):
+    def test_shared_valuation_relative_path_reload_and_invalid_values(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            path = root / "ipo.toml"
+            shared = root / "settings" / "hk-ipo.toml"
+            shared.parent.mkdir()
+            path.write_text('valuation_config = "settings/hk-ipo.toml"\n' +
+                            (ROOT / "configs/examples/ipo-hk.toml").read_text())
+            with self.assertRaises(FileNotFoundError):
+                load_ipo(path)
+            for pe in (12, 15):
+                shared.write_text(f"pe = {pe}\nps = 1.0\n")
+                self.assertEqual(load_ipo(path).valuation, {"pe": D(pe), "ps": D(1)})
+            for invalid in ('pe = 0\nps = 1', 'pe = -1\nps = 1', 'pe = true\nps = 1',
+                            'pe = nan\nps = 1', 'pe = 12', 'pe = 12\nps = 1\nother = 2'):
+                with self.subTest(invalid=invalid):
+                    shared.write_text(invalid)
+                    with self.assertRaises(ValueError):
+                        load_ipo(path)
+
     def test_template_disabled_and_existing_minimal_fees_remain_valid(self):
         self.assertFalse(load_ipo(ROOT / "configs/examples/ipo-hk.toml").enabled)
         with tempfile.TemporaryDirectory() as folder:

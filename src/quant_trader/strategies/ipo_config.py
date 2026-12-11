@@ -1,5 +1,5 @@
 """Local assumptions for IPO estimates, separate from provider credentials."""
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime, time
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
@@ -47,14 +47,28 @@ class IpoSettings:
     quote_max_age_hours: Decimal
     poll_seconds: int
     rules: dict
+    valuation: dict = field(default_factory=dict)
 
 
 def load_ipo(path=DEFAULT_CONFIG):
     with Path(path).open("rb") as stream:
         raw = tomllib.load(stream)
-    allowed = {"account", "fees", "financing", "trading_fees", "watch", "stocks"}
+    allowed = {"account", "fees", "financing", "trading_fees", "watch", "stocks", "valuation_config"}
     if set(raw) - allowed:
         raise ValueError("IPO 配置含未知顶层字段")
+    valuation = {}
+    if "valuation_config" in raw:
+        filename = raw["valuation_config"]
+        if not isinstance(filename, str) or not filename.strip():
+            raise ValueError("valuation_config 必须是估值配置文件路径")
+        valuation_path = Path(filename)
+        if not valuation_path.is_absolute():
+            valuation_path = Path(path).parent / valuation_path
+        with valuation_path.open("rb") as stream:
+            valuation = tomllib.load(stream)
+        if set(valuation) != {"pe", "ps"}:
+            raise ValueError("统一估值配置必须且只能包含 pe、ps")
+        valuation = {key: positive(value, key) for key, value in valuation.items()}
     fields = {
         "account": {"currency", "capital_hkd"},
         "fees": {"cash_subscription_hkd", "financing_subscription_hkd"},
@@ -167,4 +181,4 @@ def load_ipo(path=DEFAULT_CONFIG):
     return IpoSettings(raw, enabled, time.fromisoformat(clock), ZoneInfo(zone),
                        tuple(markets), tuple(codes), proxy, days,
                        positive(watch.get("margin_max_age_hours", 24), "margin_max_age_hours"),
-                       positive(watch.get("quote_max_age_hours", 120), "quote_max_age_hours"), poll, rules)
+                       positive(watch.get("quote_max_age_hours", 120), "quote_max_age_hours"), poll, rules, valuation)

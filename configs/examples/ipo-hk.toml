@@ -1,4 +1,7 @@
 # 港股 IPO 估算；金额为港元，所有费率用小数。Cibo 无需密钥。
+# 启用统一 PE/PS：同时复制 settings/hk-ipo.toml，并取消下一行注释。
+# 路径相对本文件；统一倍数优先于个股 PE/PS 配置，所有港股均计算 PE 和 PS。
+# valuation_config = "settings/hk-ipo.toml"
 [account]
 currency = "HKD"
 capital_hkd = 200000.0
@@ -32,7 +35,7 @@ margin_max_age_hours = 24
 quote_max_age_hours = 120
 poll_seconds = 300
 
-# 每只新股只需补充人工选择；未配置时仍计算平均获配率，净利润显示待配置。
+# 未启用统一 PE/PS 时，可按以下方式逐股配置估值。
 # 以下只是配置示例，不是晶存科技的推荐估值。
 # [stocks."06800"]
 # methods = ["pe", "ps"]

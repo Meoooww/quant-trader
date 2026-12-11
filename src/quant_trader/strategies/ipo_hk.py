@@ -11,7 +11,7 @@ from quant_trader.data.cibo import source_date
 from .ipo_config import number, positive
 
 
-RULE_VERSION = "miaomiao-1"
+RULE_VERSION = "miaomiao-2"
 D = Decimal
 
 
@@ -107,7 +107,7 @@ def sale_prices(method, prospectus, rule, market, total_shares):
     range_key = method + "_range"
     if range_key in rule:
         low, high = map(positive, rule[range_key])
-        evidence["multiple_source"] = "用户配置"
+        evidence["multiple_source"] = rule.get("multiple_source", "用户配置")
     elif method == "pe" and rule.get("pe_peers"):
         values = [market.pe(code) for code in rule["pe_peers"]]
         low, high = min(values), max(values)
@@ -120,7 +120,15 @@ def sale_prices(method, prospectus, rule, market, total_shares):
 
 
 def evaluate(candidate, prospectus, prediction, settings, market, now):
-    rule = settings.rules.get(candidate.code, {})
+    rule = dict(settings.rules.get(candidate.code, {}))
+    if candidate.market == "HK" and settings.valuation:
+        # All HK candidates use the same multiples, including newly discovered
+        # ones. Per-stock financial/allocation inputs remain independent.
+        rule.update(pe_range=[settings.valuation["pe"]] * 2,
+                    ps_range=[settings.valuation["ps"]] * 2,
+                    methods=["pe", "ps"],
+                    multiple_source="全局统一假设")
+        rule.pop("pe_peers", None)
     result = {"market": candidate.market, "code": candidate.code, "name": candidate.name,
               "rule_version": RULE_VERSION, "status": "partial", "issues": [], "warnings": [],
               "size": "待分类", "event": "日程待确认", "allocation": None, "valuations": [],

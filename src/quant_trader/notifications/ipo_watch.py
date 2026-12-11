@@ -92,21 +92,20 @@ def latest_report(path=None):
 
 
 def money_range(values):
+    if values[0] == values[1]:
+        values = values[:1]
     return "～".join(f"{v.quantize(Decimal('0.01'), rounding=ROUND_HALF_UP):+.2f}" for v in values)
 
 
-def render(results, errors=()):
+def render(results, errors=(), *, valuation=None):
     blocks = []
     for result in results:
         if result["market"] != "HK" or result["status"] == "closed":
             continue
-        notes = [result["event"]]
-        if result.get("decision") and result["decision"] != "待补数据":
-            notes.append(result["decision"])
-        if result["issues"]:
-            notes.append(result["issues"][0])
+        end = source_date(result.get("schedule", {}).get("end"))
+        deadline = f"{end:%m-%d}截止" if end else "截止日期待确认"
         allocation = result.get("allocation")
-        rate = f"{allocation['a_average_rate'] * 100:.3f}%（平均获配率）" if allocation else "待补数据"
+        rate = f"{allocation['a_average_rate'] * 100:.3f}%" if allocation else "待补数据"
         profits = []
         for value in result["valuations"]:
             modes = [f"{'现金' if key == 'cash' else '融资'} {money_range(amount)}" for key, amount in value["profits"].items()]
@@ -118,12 +117,15 @@ def render(results, errors=()):
                 profit = "预算不足以申请最小档位"
         else:
             profit = " / ".join(profits) + " 港元"
-        blocks.append(f"{result['size']}：HK-{result['name']}（{'；'.join(notes)}）\n"
+        blocks.append(f"{result['size']}：HK-{result['name']}（{deadline}）\n"
                       f"甲组平均中签概率：{rate}\n一手净利润：{profit}")
     if not blocks:
         blocks.append("暂无可评估的港股申购事项" if not errors else "港股IPO数据获取失败，待重试")
     if errors:
         blocks.append("数据异常：" + "；".join(errors))
+    if valuation:
+        pe, ps = (format(Decimal(str(valuation[key])).normalize(), "f") for key in ("pe", "ps"))
+        blocks.insert(0, f"PE = {pe}，PS = {ps}\n（一手净利润采用非A+H估值，PE、PS为预设值）")
     return "\n\n".join(blocks)
 
 
@@ -186,9 +188,11 @@ def collect(settings, cibo, market, now, calendar=None, replay=None):
     raw["market"] = market.evidence
     # Store normalized assumptions, never proxy usernames/passwords.
     config = {**settings.raw, "watch": {k: v for k, v in settings.raw.get("watch", {}).items() if k != "proxy"}}
+    if settings.valuation:
+        config["valuation"] = dict(settings.valuation)
     report = {"day": today.isoformat(), "collected_at": now, "rule_version": RULE_VERSION,
               "settings": config, "results": results, "errors": errors,
-              "valuation_sources": market.evidence, "body": render(results, errors)}
+              "valuation_sources": market.evidence, "body": render(results, errors, valuation=settings.valuation)}
     return report, raw
 
 
