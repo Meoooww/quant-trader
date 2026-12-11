@@ -14,6 +14,7 @@ dependencies = ["vnpy", "vnpy_futu", "vnpy_ctastrategy", "vnpy_sqlite", "futu-ap
 binance-spot = ["binance-sdk-spot==14.0.0"]
 okx-demo = ["vnpy_okx==2026.6.10", "requests>=2.32,<3"]
 notifications = ["requests>=2.32,<3"]
+ipo = ["requests>=2.32,<3"]
 
 [project.scripts]
 quant-trader = "quant_trader.cli:main"
