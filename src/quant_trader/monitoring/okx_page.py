@@ -8,7 +8,7 @@ from contextlib import closing
 from quant_trader.runtime_paths import PATHS
 
 LABELS = {"unfunded":"等待模拟资金", "scanning":"正在盯盘", "holding":"持有配对仓位", "holding_tail":"持仓有现货尾差",
-          "attention":"需要核对", "finished":"本轮结束","paused":"暂停开仓", "residual":"本笔结束，留存尾差",
+          "attention":"需要核对", "finished":"本轮结束","paused":"暂停开仓",
           "error":"连接或检查异常","closed":"已结清"}
 
 
