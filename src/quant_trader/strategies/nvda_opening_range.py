@@ -24,13 +24,14 @@ def entry_window(now):
 
 
 def levels_and_close(rows, now):
-    """Futu timestamps are New York minute starts; ignore the forming bar."""
+    """Futu US one-minute bars are labelled by their end time in New York."""
     start = now.replace(hour=9, minute=30, second=0, microsecond=0)
     boundary = now.replace(minute=now.minute // 5 * 5, second=0, microsecond=0)
     bars = {}
     latest = None
     for row in rows:
         stamp = datetime.fromisoformat(str(row["time_key"])).replace(tzinfo=NY)
+        stamp -= timedelta(minutes=1)
         latest = stamp if latest is None else max(stamp, latest)
         if start <= stamp < boundary:
             prices = tuple(float(row[k]) for k in ("low", "high", "close"))
@@ -230,6 +231,10 @@ class NvdaOpeningRangeStrategy(CtaTemplate):
                 self.reason = "等待新鲜盘口"
                 return
             self.boundary = boundary
-            self.save(stage="flat", lower=low, upper=high, day=day)
+            decision = ("等待突破" if close <= high else
+                        "卖一已达止盈价" if self.ask >= 2*high-low else "突破，检查下单条件")
+            self.write_log(f"信号检查 {boundary:%H:%M} 美东 区间={low:g}–{high:g} "
+                           f"收盘={close:g} 卖一={self.ask:g} {decision}")
+            self.save(stage="flat", lower=low, upper=high, day=day, reason=decision)
             if close > high and self.ask < 2*high-low:
                 self.submit(True, "五分钟收盘突破", now)

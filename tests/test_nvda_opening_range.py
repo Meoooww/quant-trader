@@ -7,7 +7,7 @@ from unittest.mock import Mock, patch
 
 from vnpy.event import Event
 from vnpy.trader.constant import Status
-from strategies import nvda_opening_range as orb
+from quant_trader.strategies import nvda_opening_range as orb
 
 
 class OpeningRangeTest(unittest.TestCase):
@@ -30,7 +30,7 @@ class OpeningRangeTest(unittest.TestCase):
         self.s.sell = Mock(return_value=["FUTU_PAPER.2"])
         self.rows = []
         for i in range(21):
-            stamp = self.now.replace(minute=30) + timedelta(minutes=i)
+            stamp = self.now.replace(minute=31) + timedelta(minutes=i)
             self.rows.append(dict(time_key=stamp.strftime("%Y-%m-%d %H:%M:%S"),
                                   low=149, high=150 if i<15 else 150.5,
                                   close=150.15 if i==19 else 149.99))
@@ -66,7 +66,7 @@ class OpeningRangeTest(unittest.TestCase):
     def test_close_stop(self):
         self.fill_buy()
         for i in range(21,26):
-            stamp = self.now.replace(minute=30) + timedelta(minutes=i)
+            stamp = self.now.replace(minute=31) + timedelta(minutes=i)
             self.rows.append(dict(time_key=stamp.isoformat(), low=149, high=150, close=150))
         self.now += timedelta(minutes=5)
         self.s.last_bars = 0

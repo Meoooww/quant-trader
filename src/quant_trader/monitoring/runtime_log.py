@@ -1,17 +1,21 @@
 """One application log across UI, gateway, CTA and uncaught exceptions."""
 import logging
 from logging.handlers import TimedRotatingFileHandler
-from pathlib import Path
+from quant_trader.runtime_paths import PATHS
 import sys
 import threading
 import time
 
-LOG_DIR = Path(__file__).resolve().parents[1] / "logs"
+LOG_DIR = PATHS.logs
+
+
+def get_logger():
+    return logging.getLogger("quant-trader")
 
 
 def setup():
-    LOG_DIR.mkdir(exist_ok=True)
-    logger = logging.getLogger("quant-trader")
+    LOG_DIR.mkdir(parents=True, exist_ok=True)
+    logger = get_logger()
     if not logger.handlers:
         handler = TimedRotatingFileHandler(LOG_DIR / "runtime.log", when="midnight",
                                           backupCount=14, encoding="utf-8")

@@ -1,19 +1,23 @@
-from scripts.runtime_log import setup
+from quant_trader.monitoring.runtime_log import setup
 import logging
 
 from datetime import datetime
 from time import monotonic
 from copy import copy
 from math import isfinite
+from uuid import uuid4
 
 from futu import AuType, KLType, ModifyOrderOp, SubType, TrdEnv
 from vnpy.event import Event
-from vnpy.trader.constant import Status
+from quant_trader.notifications.models import EVENT_SUBMIT_FAILED
+from futu import OrderType as FutuOrderType, TrdSide
+from vnpy.trader.constant import Direction, OrderType, Status
 from vnpy_futu import FutuGateway
 from vnpy_futu.futu_gateway import STATUS_FUTU2VT
 from vnpy_ctastrategy import APP_NAME
 
-from strategies.nvda_opening_range import BOOK, GATEWAY, NAME, NY
+from quant_trader.strategies.nvda_opening_range import BOOK, NY
+from quant_trader.strategies.nvda_test import GATEWAY, NAME
 
 class SdkErrors(logging.Handler):
     def emit(self, record):
@@ -34,10 +38,43 @@ class NvdaPaperGateway(FutuGateway):
 
     def send_order(self, req):
         if (self.env != TrdEnv.SIMULATE or req.vt_symbol != "NVDA.SMART" or
+                req.type != OrderType.MARKET or req.direction not in (Direction.LONG, Direction.SHORT) or
                 req.volume != 1 or req.reference != f"{APP_NAME}_{NAME}"):
-            self.write_log("仅允许 NVDA_ORB 的 1 股模拟委托")
+            self.write_log("仅允许 NVDA_TEST 的 1 股市价模拟委托")
+            self.notify_submit_failed(req, "本地网关校验未通过，未提交券商")
             return ""
-        return super().send_order(req)
+        try:
+            side = TrdSide.BUY if req.direction == Direction.LONG else TrdSide.SELL
+            ret, data = self.trade_ctx.place_order(price=0, qty=1, code="US.NVDA",
+                                                  trd_side=side, order_type=FutuOrderType.MARKET,
+                                                  trd_env=TrdEnv.SIMULATE)
+            if ret:
+                self.write_log(f"市价委托失败：{data}")
+                self.notify_submit_failed(req, "市价委托失败，请核对券商记录")
+                return ""
+            order_id = ""
+            if not data.empty:
+                raw_id = str(data.iloc[0]["order_id"])
+                if raw_id.isdigit() and int(raw_id) > 0:
+                    order = req.create_order_data(raw_id, self.gateway_name)
+                    self.on_order(order)
+                    order_id = order.vt_orderid
+        except Exception:
+            self.notify_submit_failed(req, "提交异常，结果不确定；请核对券商订单，勿直接重发")
+            raise
+        if not order_id:
+            self.notify_submit_failed(req, "提交未返回订单号，详情见同时间网关日志")
+        return order_id
+
+    def notify_submit_failed(self, req, reason):
+        try:
+            self.event_engine.put(Event(EVENT_SUBMIT_FAILED, {
+                "gateway": self.gateway_name, "attempt_id": str(uuid4()),
+                "symbol": req.vt_symbol, "direction": req.direction.value,
+                "volume": req.volume, "reason": reason,
+            }))
+        except Exception:
+            logging.getLogger("quant-trader").error("NOTIFICATION_DEGRADED submit_failure_event")
 
     def subscribe(self, req):
         if req.vt_symbol != "NVDA.SMART":

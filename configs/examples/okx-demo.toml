@@ -1,0 +1,7 @@
+key = ""
+secret = ""
+passphrase = ""
+
+[network]
+# GET /api/v5/account/config 短暂断线后的额外尝试次数，0 表示关闭。
+account_config_retries = 3

@@ -161,5 +161,12 @@ cython_debug/
 .idea/
 
 
-/logs/
+/configs/local/
+*.p8
+*.p12
+**/xcuserdata/
+**/DerivedData/
 
+
+# Local migration snapshots (account data and service state)
+/.runtime-backups/
