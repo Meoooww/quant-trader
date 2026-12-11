@@ -1,6 +1,7 @@
 """Install/start, inspect, or unload this user's OKX demo LaunchAgent."""
 import argparse
 from datetime import datetime
+from http.client import HTTPConnection, HTTPException
 import json
 import os
 from pathlib import Path
@@ -36,6 +37,16 @@ def main():
             print(json.dumps(state,indent=2,ensure_ascii=False))
         result=subprocess.run(["launchctl","print",f"{DOMAIN}/{LABEL}"],capture_output=True,text=True)
         print("launchd:",next((line.strip() for line in result.stdout.splitlines() if "state =" in line),"未加载"))
+        conn = HTTPConnection("127.0.0.1", 18765, timeout=2)
+        try:
+            conn.request("GET", "/")
+            response = conn.getresponse()
+            ok = response.status == 200 and "BTC 期现套利".encode() in response.read(65536)
+            print("期现看板：", "可访问" if ok else f"页面异常 (HTTP {response.status})")
+        except (OSError, HTTPException) as exc:
+            print(f"期现看板：无法访问 ({exc})")
+        finally:
+            conn.close()
         return
     if args.action=="resume":
         old = json.loads((RUN/"status.json").read_text())

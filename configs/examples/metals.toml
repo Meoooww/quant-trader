@@ -1,0 +1,2 @@
+# Copy to configs/local/metals.toml, then add the private API key from Metals.Dev.
+api_key = ""

@@ -16,7 +16,9 @@ from quant_trader.execution.watch_equity import snapshot
 from quant_trader.execution.basis_recovery import ESCALATION_MS
 from quant_trader.gateways.okx.basis_demo import DemoGateway, now_ms
 from quant_trader.monitoring.runtime_log import setup
+from quant_trader.monitoring.okx_dashboard import serve_until_stopped
 from quant_trader.monitoring.okx_page import render
+from quant_trader.monitoring.watch_memory import WatchMemory
 from quant_trader.runtime_paths import PATHS
 from quant_trader.notifications.config import build_service, load_settings
 from quant_trader.notifications.models import Notification
@@ -171,7 +173,11 @@ def main():
         request.unlink()
     watch = Watch(DemoGateway(EventEngine()),service,state,args.until*1000,args.contract)
     alarm = threading.Thread(target=monitor_risk, args=(watch, stop, log), daemon=True)
+    dashboard = threading.Thread(target=serve_until_stopped, args=(stop, log), daemon=True)
+    dashboard.start()
     alarm.start()
+    memory = WatchMemory("basis-watch")
+    memory.record("start", state)
     try:
         while not stop.is_set():
             try:
@@ -185,6 +191,7 @@ def main():
                 log.warning("OKX_DEMO_WATCH %s", detail)
             state.update(mode=mode,detail=detail,pid=os.getpid(),heartbeat=int(time.time()))
             save(STATUS,state)
+            memory.record("sample", state)
             try:
                 render(DIRECTORY,state)
             except Exception:
@@ -200,6 +207,8 @@ def main():
             stop.wait(0.25 if active and mode in ("attention","error") else min(300,args.interval*2**min(state["errors"],3)))
     finally:
         stop.set()
+        memory.record("exit", state)
+        dashboard.join(timeout=2)
         alarm.join(timeout=3)
         service.close()
         lock.close()

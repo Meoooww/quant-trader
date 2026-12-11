@@ -64,7 +64,7 @@ currency = "USDT"
         self.assertEqual([i.name for i in config.items], ["Company", "BTC", "Second", "First"])
         self.assertEqual(config.send_time, time(8, 30))
         body = render_message(config, OfflineQuotes(), NOW)
-        self.assertEqual(body.splitlines(), ["BTC：暂无数据", "Second：暂无数据", "* First：暂无数据",
+        self.assertEqual(body.splitlines(), ["BTC：None", "Second：None", "* First：None",
                                             "IPO：Company（截止日期待确认）"])
 
     def test_bad_fields_fail_instead_of_silently_ignoring_list(self):
@@ -88,11 +88,89 @@ currency = "USDT"
         self.assertEqual(quote.price, Decimal("12345.99"))
         self.assertEqual(quote.at, NOW - timedelta(days=1))
 
+    def test_decimal_places_is_bounded_integer_and_defaults_to_zero(self):
+        header = 'send_time = "08:00"\ntimezone = "Asia/Shanghai"\n'
+        for category, provider in (('crypto', 'yahoo'), ('gold', 'metalsdev'), ('indices', 'yahoo'),
+                                   ('stocks', 'yahoo'), ('usd', 'metalsdev'), ('treasury', 'treasury')):
+            row = f'[[{category}]]\nname = "X"\nprovider = "{provider}"\n'
+            if category in ('crypto', 'indices', 'stocks'):
+                row += 'symbol = "X"\ncurrency = "USD"\n'
+            self.assertEqual(self.config(header + row).items[0].decimal_places, 0)
+            for places in (0, 1, 4, 18):
+                config = self.config(header + row + f'decimal_places = {places}\n')
+                self.assertEqual(config.items[0].decimal_places, places)
+            for value in ('true', 'false', '"2"', '1.5', '-1', '19', '[]'):
+                with self.subTest(category=category, value=value), self.assertRaisesRegex(ValueError, 'decimal_places'):
+                    self.config(header + row + f'decimal_places = {value}\n')
+        with self.assertRaisesRegex(ValueError, 'decimal_places'):
+            self.config(header + 'decimal_places = 2\n')
+
+    def test_decimal_switch_preserves_values_and_compact_layout_in_all_categories(self):
+        items = tuple(Item(category, category, symbol=category, focus=True)
+                      for category in ('crypto', 'gold', 'indices', 'stocks', 'usd', 'treasury'))
+        items += (Item('stocks', 'missing', symbol='missing'), Item('ipo', 'Company', event='申购'))
+        for raw, places, expected_value in (
+            ('123.99', 0, '123'), ('123.99', 1, '123.9'), ('123.9', 2, '123.90'),
+            ('0.000001', 6, '0.000001'), ('0.000001', 4, '0.0000'),
+            ('-1.29', 1, '-1.2'), ('-0.05', 0, '0'), ('-0.05', 1, '0.0'),
+            ('1E+3', 2, '1000.00'), ('1.2', 18, '1.200000000000000000'),
+        ):
+            quote = Quote(Decimal(raw), 'USD', NOW, 'test', True)
+            reader = Mock(read=lambda item, now: None if item.name == 'missing' else quote)
+            with self.subTest(raw=raw, places=places):
+                configured = tuple(replace(item, decimal_places=places) for item in items)
+                body = render_message(replace(BASE, items=configured), reader, NOW)
+                expected = [f'* {item.name}：{expected_value}' for item in items[:-2]]
+                self.assertEqual(body.splitlines(), expected + ['missing：None', 'IPO：Company（申购）'])
+                self.assertEqual(quote.price, Decimal(raw))
+
+    def test_decimal_settings_are_independent_even_for_the_same_quote(self):
+        config = self.config('''send_time = "08:00"
+timezone = "Asia/Shanghai"
+[[usd]]
+name = "美元汇率"
+provider = "metalsdev"
+decimal_places = 2
+[[usd]]
+name = "美元整数"
+provider = "metalsdev"
+decimal_places = 0
+[[treasury]]
+name = "国债"
+provider = "treasury"
+decimal_places = 0
+''')
+        reader = Mock(read=Mock(side_effect=[Quote(Decimal('6.73'), 'CNY', NOW, 'test'),
+                                             Quote(Decimal('4.78'), '%', NOW, 'test')]))
+        self.assertEqual(render_message(config, reader, NOW), '美元汇率：6.73\n美元整数：6\n国债：4')
+        self.assertEqual(reader.read.call_count, 2)
+
     def test_duplicate_ticker_is_fetched_once_but_not_removed_from_user_list(self):
         reader = Mock(read=Mock(return_value=None))
         body = render_message(replace(BASE, items=(STOCK, replace(STOCK, name="Second"))), reader, NOW)
-        self.assertIn("NVDA：暂无数据\nSecond：暂无数据", body)
+        self.assertIn("NVDA：None\nSecond：None", body)
         reader.read.assert_called_once()
+
+    def test_new_market_rows_truncate_without_units_or_timestamps(self):
+        items = (
+            Item("gold", "黄金", symbol="gold", provider="metalsdev", currency="CNY/g"),
+            Item("stocks", "长江电力", symbol="600900.SS", provider="yahoo", currency="CNY"),
+            Item("usd", "美元汇率", symbol="USD/CNY", provider="metalsdev", currency="CNY"),
+            Item("treasury", "美国 2 年期国债", symbol="2 Yr", provider="treasury", currency="%"),
+        )
+        reader = Mock(read=Mock(side_effect=lambda item, now: {
+            "gold": Quote(Decimal("500.125"), "CNY/g", NOW, "Metals.Dev"),
+            "stocks": Quote(Decimal("30.5"), "CNY", NOW, "Yahoo"),
+            "usd": Quote(Decimal("7.12345"), "CNY", NOW, "Metals.Dev"),
+            "treasury": Quote(Decimal("3.55"), "%", NOW, "U.S. Treasury", True),
+        }[item.category]))
+        body = render_message(replace(BASE, items=items), reader, NOW)
+        self.assertEqual(body.splitlines(), [
+            "黄金：500",
+            "长江电力：30",
+            "美元汇率：7",
+            "美国 2 年期国债：3",
+        ])
 
     def test_empty_lists_and_oversized_messages(self):
         self.assertEqual(render_message(replace(BASE, items=()), OfflineQuotes(), NOW), "")
@@ -105,7 +183,9 @@ currency = "USDT"
     def test_committed_template_loads_disabled(self):
         config = load_digest(Path(__file__).resolve().parents[1] / "configs/examples/daily-digest.toml")
         self.assertFalse(config.enabled)
-        self.assertEqual([i.symbol for i in config.items], ["BTC-USDT", "^IXIC", "NVDA", "PDD", "MU"])
+        self.assertEqual([i.category for i in config.items], ["crypto", "gold", "indices", "stocks",
+                                                               "stocks", "stocks", "stocks", "stocks",
+                                                               "usd", "treasury"])
 
 
 class PublicQuotesTest(unittest.TestCase):
@@ -162,6 +242,91 @@ class PublicQuotesTest(unittest.TestCase):
             with self.subTest(exc=exc):
                 self.transport.get.side_effect = exc
                 self.assertIsNone(self.reader.read(STOCK, NOW))
+
+    def test_metals_latest_shares_one_fresh_response_for_gold_and_fx(self):
+        payload = {"status": "success", "currency": "USD", "unit": "toz",
+                   "timestamps": {"metal": NOW.isoformat(), "currency": (NOW - timedelta(seconds=90)).isoformat()},
+                   "metals": {"gold": "2000"}, "currencies": {"CNY": "0.125"}}
+        self.transport.get.return_value.json.return_value = payload
+        gold = Item("gold", "黄金", False, "gold", "metalsdev", "CNY/g")
+        fx = Item("usd", "美元汇率", False, "USD/CNY", "metalsdev", "CNY")
+        with patch.dict("os.environ", {"METALS_DEV_API_KEY": "test-key"}):
+            g = self.reader.read(gold, NOW)
+            rate = self.reader.read(fx, NOW)
+        self.assertEqual(rate.price, Decimal("8"))
+        self.assertEqual(g.price, Decimal(2000) * Decimal(8) / Decimal("31.1034768"))
+        self.assertEqual(self.transport.get.call_count, 1)
+        self.assertEqual(self.transport.get.call_args.kwargs["params"]["api_key"], "test-key")
+
+    def test_metals_key_loads_from_local_toml_and_environment_overrides(self):
+        with tempfile.TemporaryDirectory() as directory:
+            config = Path(directory) / "metals.toml"
+            config.write_text('api_key = "file-key"\n')
+            reader = PublicQuotes(self.transport, config)
+            self.addCleanup(reader.close)
+            with patch.dict("os.environ", {}, clear=True):
+                self.assertEqual(reader._metals_api_key(), "file-key")
+            with patch.dict("os.environ", {"METALS_DEV_API_KEY": "env-key"}):
+                self.assertEqual(reader._metals_api_key(), "env-key")
+
+    def test_metals_separate_timestamps_partial_failure_and_next_message(self):
+        gold = Item("gold", "黄金", symbol="gold", provider="metalsdev", currency="CNY/g")
+        fx = Item("usd", "美元汇率", symbol="USD/CNY", provider="metalsdev", currency="CNY")
+        old = NOW - timedelta(seconds=301)
+        cases = (
+            ({"metal": NOW.isoformat(), "currency": (NOW - timedelta(seconds=90)).isoformat()}, "0.125", True, True),
+            ({"metal": old.isoformat(), "currency": NOW.isoformat()}, "0.125", False, True),
+            ({"currency": NOW.isoformat()}, "0.125", False, True),
+            ({"metal": NOW.isoformat(), "currency": old.isoformat()}, "0.125", False, False),
+            ({"metal": NOW.isoformat(), "currency": NOW.isoformat()}, "0", False, False),
+        )
+        for stamps, cny, gold_ok, fx_ok in cases:
+            with self.subTest(stamps=stamps, cny=cny), patch.dict("os.environ", {"METALS_DEV_API_KEY": "test-key"}):
+                reader = PublicQuotes(self.transport)
+                self.transport.reset_mock()
+                self.transport.get.return_value.json.return_value = {
+                    "status": "success", "currency": "USD", "unit": "toz",
+                    "timestamps": stamps, "metals": {"gold": "2000"}, "currencies": {"CNY": cny},
+                }
+                self.assertEqual(reader.read(gold, NOW) is not None, gold_ok)
+                self.assertEqual(reader.read(fx, NOW) is not None, fx_ok)
+                self.assertEqual(self.transport.get.call_count, 1)
+                reader.read(gold, NOW + timedelta(days=1))
+                self.assertEqual(self.transport.get.call_count, 2)
+
+    def test_metals_legacy_timestamp_and_rejects_wrong_units(self):
+        item = Item("usd", "美元汇率", symbol="USD/CNY", provider="metalsdev", currency="CNY")
+        payload = {"status": "success", "currency": "USD", "unit": "toz", "timestamp": NOW.isoformat(),
+                   "metals": {"gold": "2000"}, "currencies": {"CNY": "0.125"}}
+        self.transport.get.return_value.json.return_value = payload
+        with patch.dict("os.environ", {"METALS_DEV_API_KEY": "test-key"}):
+            self.assertEqual(self.reader.read(item, NOW).price, Decimal(8))
+            payload["unit"] = "g"
+            self.assertIsNone(self.reader.read(item, NOW + timedelta(seconds=1)))
+
+    def test_missing_gold_keeps_a_valid_currency_quote(self):
+        payload = {"status": "success", "currency": "USD", "unit": "toz",
+                   "timestamps": {"metal": NOW.isoformat(), "currency": (NOW - timedelta(seconds=90)).isoformat()},
+                   "metals": {}, "currencies": {"CNY": "0.125"}}
+        self.transport.get.return_value.json.return_value = payload
+        gold = Item("gold", "黄金", False, "gold", "metalsdev", "CNY/g")
+        fx = Item("usd", "美元汇率", False, "USD/CNY", "metalsdev", "CNY")
+        with patch.dict("os.environ", {"METALS_DEV_API_KEY": "test-key"}):
+            self.assertIsNone(self.reader.read(gold, NOW))
+            self.assertEqual(self.reader.read(fx, NOW).price, Decimal("8"))
+        self.assertEqual(self.transport.get.call_count, 1)
+
+    def test_treasury_reads_latest_available_two_year_daily_rate(self):
+        self.transport.get.return_value.text = "Date,2 Yr,10 Yr\n12/07/2026,3.50,4.20\n12/08/2026,3.55,4.25\n"
+        item = Item("treasury", "美国 2 年期国债", False, "2 Yr", "treasury", "%")
+        result = self.reader.read(item, NOW)
+        self.assertEqual(result.price, Decimal("3.55"))
+        self.assertEqual(result.at.date().isoformat(), "2026-12-08")
+
+    def test_treasury_accepts_zero_or_negative_yield_values(self):
+        self.transport.get.return_value.text = "Date,2 Yr\n12/08/2026,-0.05\n"
+        item = Item("treasury", "美国 2 年期国债", False, "2 Yr", "treasury", "%")
+        self.assertEqual(self.reader.read(item, NOW).price, Decimal("-0.05"))
 
 
 class DailyDeliveryTest(unittest.TestCase):
@@ -275,7 +440,8 @@ class DailyDeliveryTest(unittest.TestCase):
         self.assertEqual(self.manual_run(price="456.78"), 0)
         self.assertEqual(self.channel.send.call_count, 2)
         notices = [call.args[0] for call in self.channel.send.call_args_list]
-        self.assertEqual([n.body for n in notices], ["NVDA：123", "NVDA：456"])
+        self.assertEqual(notices[0].body, "NVDA：123")
+        self.assertEqual(notices[1].body, "NVDA：456")
         self.assertNotEqual(notices[0].event_id, notices[1].event_id)
         self.assertEqual(len(self.service.store.rows()), 2)
         for notice in notices:

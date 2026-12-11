@@ -1,18 +1,18 @@
 """Public IPO calendars. Dates/statuses are source facts, never trade signals."""
 from dataclasses import dataclass
 from datetime import date, datetime
-from html.parser import HTMLParser
 import re
 
 import requests
 
 from quant_trader.monitoring.runtime_log import get_logger
+from .opend import OpenD, OpenDQueryError
 
 
 SOURCES = {
-    "HK": ("香港", "东方财富", "https://hk.eastmoney.com/ipolist.html"),
+    "HK": ("香港", "富途 OpenD", "https://openapi.futunn.com/futu-api-doc/quote/get-ipo-list.html"),
     "CN": ("内地", "东方财富", "https://data.eastmoney.com/xg/"),
-    "US": ("美国", "Nasdaq", "https://www.nasdaq.com/market-activity/ipos"),
+    "US": ("美国", "富途 OpenD", "https://openapi.futunn.com/futu-api-doc/quote/get-ipo-list.html"),
 }
 
 
@@ -51,83 +51,10 @@ def day(value):
     raise ValueError("IPO date schema changed")
 
 
-class _Tables(HTMLParser):
-    """Read the server-rendered HK table without a browser or an HTML dependency."""
-    def __init__(self):
-        super().__init__(convert_charrefs=True)
-        self.tables = []
-        self.table = None
-        self.row = None
-        self.cell = None
-        self.link = None
-        self.link_text = []
-        self.next_page = None
-
-    def handle_starttag(self, tag, attrs):
-        if tag == "table":
-            self.table = []
-        elif tag == "tr" and self.table is not None:
-            self.row = []
-        elif tag in ("td", "th") and self.row is not None:
-            self.cell = []
-        elif tag == "a":
-            self.link = dict(attrs).get("href", "")
-            self.link_text = []
-
-    def handle_data(self, data):
-        if self.cell is not None:
-            self.cell.append(data)
-        if self.link is not None:
-            self.link_text.append(data)
-
-    def handle_endtag(self, tag):
-        if tag in ("td", "th") and self.cell is not None:
-            self.row.append(clean("".join(self.cell)))
-            self.cell = None
-        elif tag == "tr" and self.row is not None:
-            self.table.append(self.row)
-            self.row = None
-        elif tag == "table" and self.table is not None:
-            self.tables.append(self.table)
-            self.table = None
-        elif tag == "a" and self.link is not None:
-            if clean("".join(self.link_text)) == "下一页":
-                match = re.fullmatch(r"ipolist_(\d+)\.html(?:\?.*)?", self.link)
-                if not match:
-                    raise ValueError("Unexpected HK pagination link")
-                self.next_page = int(match[1])
-            self.link = None
-
-
-def parse_hk(text):
-    parser = _Tables()
-    parser.feed(text)
-    required = ("股票代码", "股票名称", "招股日期", "上市日期")
-    table = next((t for t in parser.tables if t and all(k in t[0] for k in required)), None)
-    if table is None:
-        raise ValueError("HK IPO table missing")
-    columns = [table[0].index(k) for k in required]
-    rows = []
-    for cells in table[1:]:
-        if len(cells) == 1 and cells[0] in ("暂无数据", "没有相关数据"):
-            continue
-        symbol, name, offer, listing = [cells[i] for i in columns]
-        if not re.fullmatch(r"\d{5}", symbol) or not name:
-            raise ValueError("HK IPO row schema changed")
-        rows.append((symbol, name, day(offer), day(listing)))
-    return rows, parser.next_page
-
-
-def months(start, end):
-    current = start.replace(day=1)
-    while current <= end:
-        yield current.strftime("%Y-%m")
-        current = date(current.year + (current.month == 12), current.month % 12 + 1, 1)
-
-
 class PublicIpos:
-    def __init__(self, session=None):
+    def __init__(self, session=None, opend=None):
         self.session = session or requests.Session()
+        self.opend = opend or OpenD()
 
     def _get(self, url, **kwargs):
         response = self.session.get(url, timeout=(3, 8),
@@ -146,37 +73,39 @@ class PublicIpos:
                 received += 1
                 if event.day is None or start <= event.day <= end:
                     events.add(event)
-        except (requests.RequestException, ValueError, KeyError, TypeError, IndexError, AttributeError) as exc:
+        except (requests.RequestException, OpenDQueryError, OSError, ImportError, ValueError, KeyError, TypeError, IndexError, AttributeError) as exc:
             status = "partial" if received else "unavailable"
-            get_logger().warning("DAILY_IPO %s %s", market, type(exc).__name__)
+            get_logger().warning("DAILY_IPO %s %s: %s", market, type(exc).__name__, exc)
         ordered = sorted(events, key=lambda e: (e.day or date.max, e.symbol, e.name, e.kind))
         return IpoResult(market, tuple(ordered), status)
 
+    def _opend(self, market):
+        for row in self.opend.ipos(market):
+            code, name = clean(row["code"]), clean(row["name"])
+            prefix, separator, symbol = code.partition(".")
+            if prefix != market or not separator or not symbol or not name:
+                raise ValueError("OpenD IPO identity mismatch")
+            if market == "HK" and not re.fullmatch(r"\d{5}", symbol):
+                raise ValueError("OpenD HK IPO code invalid")
+            listing = day(row["list_time"])
+            if market == "US":
+                # OpenD documents US dates as estimates, not confirmed listings.
+                yield IpoEvent(symbol, name, "预计IPO", listing)
+                continue
+            cutoff = day(row["apply_end_time"])
+            active = row["is_subscribe_status"]
+            if type(active) is not bool:
+                raise ValueError("OpenD IPO subscription status invalid")
+            if cutoff is not None:
+                kind = "富途认购中（截止）" if active else "富途认购截止"
+                yield IpoEvent(symbol, name, kind, cutoff)
+            if listing is not None:
+                yield IpoEvent(symbol, name, "上市日期", listing)
+            if cutoff is None and listing is None:
+                yield IpoEvent(symbol, name, "日程待确认", None)
+
     def _hk(self, start, end):
-        page = 1
-        for _ in range(10):
-            url = SOURCES["HK"][2] if page == 1 else f"https://hk.eastmoney.com/ipolist_{page}.html"
-            response = self._get(url)
-            response.encoding = "utf-8"
-            rows, next_page = parse_hk(response.text)
-            for symbol, name, offer, listing in rows:
-                if offer is not None:
-                    yield IpoEvent(symbol, name, "招股日期", offer)
-                if listing is not None:
-                    yield IpoEvent(symbol, name, "上市日期", listing)
-                if offer is None and listing is None:
-                    yield IpoEvent(symbol, name, "日程待确认", None)
-            if next_page is None:
-                return
-            # This source paginates by listing date descending. Stop only after
-            # verifying that order and reaching dates before the requested window.
-            dates = [r[3] for r in rows]
-            if dates and all(d is not None for d in dates) and dates == sorted(dates, reverse=True) and dates[-1] < start:
-                return
-            if next_page <= page:
-                raise ValueError("HK pagination did not advance")
-            page = next_page
-        raise ValueError("HK calendar page limit reached")
+        yield from self._opend("HK")
 
     def _cn(self, start, end):
         params = {
@@ -219,33 +148,10 @@ class PublicIpos:
         raise ValueError("CN calendar page limit reached")
 
     def _us(self, start, end):
-        for month in months(start, end):
-            payload = self._get("https://api.nasdaq.com/api/ipo/calendar", params={"date": month}).json()
-            if payload["status"]["rCode"] != 200:
-                raise ValueError("US calendar rejected request")
-            data = payload["data"]
-            if f"{data['year']:04d}-{data['month']:02d}" != month:
-                raise ValueError("US calendar month mismatch")
-            for section, date_field, label in (("upcoming", "expectedPriceDate", "预计IPO"),
-                                               ("priced", "pricedDate", "定价"),
-                                               ("filed", "filedDate", "申报"),
-                                               ("withdrawn", "withdrawDate", "撤回")):
-                table = data[section]
-                if section == "upcoming":
-                    table = table["upcomingTable"]
-                rows = table["rows"]
-                if rows is None:
-                    continue  # Nasdaq explicitly uses null rows for empty sections.
-                if not isinstance(rows, list):
-                    raise ValueError("US rows missing")
-                for row in rows:
-                    name = clean(row["companyName"])
-                    symbol = clean(row.get("proposedTickerSymbol"))
-                    if not name:
-                        raise ValueError("US company missing")
-                    yield IpoEvent(symbol, name, label, day(row[date_field]))
+        yield from self._opend("US")
 
     def close(self):
+        self.opend.close()
         self.session.close()
 
 

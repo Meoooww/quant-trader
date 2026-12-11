@@ -27,7 +27,8 @@ def collect(settings, reader, now):
 
 
 def render_compact(settings, results):
-    labels = {"招股日期": "申购", "申购": "申购", "上市日期": "上市", "上市": "上市"}
+    labels = {"招股日期": "申购", "申购": "申购", "上市日期": "上市", "上市": "上市",
+              "富途认购中（截止）": "申购"}
     market_order = {"HK": 0, "US": 1, "CN": 2}
     groups = {"申购": [], "上市": []}
     messages = []
@@ -61,6 +62,9 @@ def render(settings, snapshot, now, links=False, compact=False):
     for result in results:
         market, source, url = SOURCES[result.market]
         lines.append(f"{market}IPO · {source}")
+        if result.market in {"HK", "US"}:
+            lines.append("仅富途近期名单，不含完整历史日历" +
+                         ("；认购截止按富途口径" if result.market == "HK" else "；上市日期为预计日期"))
         if result.status == "offline":
             lines.append("未抓取（离线预览）")
         elif result.status == "unavailable":

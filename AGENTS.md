@@ -46,7 +46,7 @@
 
 扫描明细保留 7 天，每日汇总长期保存。不要重建旧顶层目录、设置双写或从目录是否存在猜测账本位置。迁移快照置于项目的 `.runtime-backups/`（不进 Git），不作为运行数据源。完整设计见[长期目录约定](docs/architecture.md#运行数据目录长期约定)。
 
-每日通知的原文和投递状态存于 `services/notifications/daily-digest/notifications.sqlite3`，独立后台启动清单存于 `services/daily-digest/main/`；看板只读原文。IPO 从香港、内地、美国的公开日历自动采集，其他名单、市场范围和重点标记由用户在 `configs/local/daily-digest.toml` 维护；仅按日程展示，不实现投资分类、评级或申购判断。
+每日通知的原文和投递状态存于 `services/notifications/daily-digest/notifications.sqlite3`，独立后台启动清单存于 `services/daily-digest/main/`；看板只读原文。港美 IPO 通过 OpenD 查询近期名单，内地 IPO 暂由东方财富日历采集（保留北交所覆盖）；股票可用 OpenD 快照，FRED 指数/美债 API 需独立密钥，其他名单、市场范围和重点标记由用户在 `configs/local/daily-digest.toml` 维护；仅按日程展示，不实现投资分类、评级或申购判断。
 
 ## 模块边界
 

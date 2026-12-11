@@ -2,6 +2,7 @@
 from contextlib import closing
 from dataclasses import replace
 from datetime import datetime, timedelta, timezone
+from decimal import Decimal, ROUND_DOWN, localcontext
 from html import escape
 import json
 from pathlib import Path
@@ -38,14 +39,22 @@ def render_message(settings, reader, now, ipo_reader=None):
             cache[key] = reader.read(item, now)
         quote = cache[key]
         if quote is None:
-            lines.append(f"{prefix}{item.name}：暂无数据")
+            lines.append(f"{prefix}{item.name}：None")
             continue
-        lines.append(f"{prefix}{item.name}：{int(quote.price)}")
+        with localcontext() as context:
+            context.prec = max(context.prec, quote.price.adjusted() + 1 + item.decimal_places)
+            rounded = quote.price.quantize(Decimal(1).scaleb(-item.decimal_places), rounding=ROUND_DOWN)
+        # Avoid displaying negative zero after truncation.
+        value = format(abs(rounded) if rounded == 0 else rounded, "f")
+        lines.append(f"{prefix}{item.name}：{value}")
+    message = list(lines)
     if settings.ipo_calendar and settings.ipo_calendar.markets:
         snapshot = ipo_digest.collect(settings, ipo_reader, now)
-        lines.append(ipo_digest.render(settings, snapshot, now, compact=True))
-    lines.extend(manual_ipos)
-    return "\n".join(lines)
+        rendered = ipo_digest.render(settings, snapshot, now, compact=True)
+        if rendered:
+            message.append(rendered)
+    message.extend(manual_ipos)
+    return "\n".join(message)
 
 
 def make_notice(settings, body, now):

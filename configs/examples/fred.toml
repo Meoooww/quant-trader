@@ -1,0 +1,3 @@
+# 在 https://fred.stlouisfed.org/docs/api/api_key.html 登录并申请免费 API Key。
+# 复制为 configs/local/fred.toml 后填入；也可设置 FRED_API_KEY 环境变量。
+api_key = ""

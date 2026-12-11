@@ -10,7 +10,7 @@ from quant_trader.runtime_paths import ROOT
 from quant_trader.data.ipo_calendar import SOURCES
 
 DEFAULT_CONFIG = ROOT / "configs/local/daily-digest.toml"
-CATEGORIES = ("ipo", "crypto", "indices", "stocks")
+CATEGORIES = ("ipo", "crypto", "gold", "indices", "stocks", "usd", "treasury")
 
 
 @dataclass(frozen=True)
@@ -22,6 +22,7 @@ class Item:
     provider: str = ""
     currency: str = ""
     event: str = ""
+    decimal_places: int = 0
 
 
 @dataclass(frozen=True)
@@ -73,8 +74,12 @@ def load_digest(path=DEFAULT_CONFIG):
         if not isinstance(rows, list):
             raise ValueError(f"{category} 必须是列表")
         for row in rows:
-            allowed = {"name", "focus", "event"} if category == "ipo" else {
-                "name", "focus", "symbol", "provider", "currency"}
+            if category == "ipo":
+                allowed = {"name", "focus", "event"}
+            elif category in {"gold", "usd", "treasury"}:
+                allowed = {"name", "focus", "provider", "decimal_places"}
+            else:
+                allowed = {"name", "focus", "symbol", "provider", "currency", "decimal_places"}
             if not isinstance(row, dict) or set(row) - allowed:
                 raise ValueError(f"{category} 含未知字段或无效条目")
             focus = row.get("focus", False)
@@ -84,16 +89,41 @@ def load_digest(path=DEFAULT_CONFIG):
             if category == "ipo":
                 items.append(Item(category, name, focus, event=_text(row, "event")))
                 continue
+            decimal_places = row.get("decimal_places", 0)
+            if type(decimal_places) is not int or not 0 <= decimal_places <= 18:
+                raise ValueError(f"{category}.decimal_places 必须是 0–18 的整数")
             provider = _text(row, "provider")
-            symbol = _text(row, "symbol")
-            if provider not in {"yahoo", "okx"}:
-                raise ValueError("provider 仅支持 yahoo 或 okx")
+            if category == "gold":
+                symbol, currency = "gold", "CNY/g"
+                if provider != "metalsdev":
+                    raise ValueError("gold.provider 必须是 metalsdev")
+            elif category == "usd":
+                symbol, currency = "USD/CNY", "CNY"
+                if provider != "metalsdev":
+                    raise ValueError("usd.provider 必须是 metalsdev")
+            elif category == "treasury":
+                symbol, currency = "DGS2" if provider == "fred" else "2 Yr", "%"
+                if provider not in {"treasury", "fred"}:
+                    raise ValueError("treasury.provider 必须是 treasury 或 fred")
+            else:
+                symbol = _text(row, "symbol")
+                currency = "" if category == "indices" else _text(row, "currency")
+            if category not in {"gold", "usd", "treasury"} and provider not in {"yahoo", "okx", "opend", "fred"}:
+                raise ValueError("provider 仅支持 yahoo、okx、opend 或 fred")
+            if provider == "fred" and not (category == "treasury" or (category == "indices" and symbol == "NASDAQCOM")):
+                raise ValueError("fred 仅支持纳指 NASDAQCOM 和 treasury 两年期收益率")
+            if provider == "opend":
+                if category not in {"stocks", "indices"} or not re.fullmatch(r"(?:US|HK|SH|SZ)\.[A-Za-z0-9._-]+", symbol):
+                    raise ValueError("opend 仅支持 stocks/indices 的市场前缀代码，如 US.NVDA、HK.00700")
+                expected = {"US": "USD", "HK": "HKD", "SH": "CNY", "SZ": "CNY"}[symbol.split(".")[0]]
+                if category != "indices" and currency != expected:
+                    raise ValueError("currency 必须与 OpenD 证券市场一致")
             if provider == "okx" and (category != "crypto" or not re.fullmatch(r"[A-Z0-9]+-[A-Z0-9]+", symbol)):
                 raise ValueError("okx 仅支持 crypto 中的现货代码，如 BTC-USDT")
-            currency = "" if category == "indices" else _text(row, "currency")
             if provider == "okx" and currency != symbol.rsplit("-", 1)[1]:
                 raise ValueError("currency 必须与 OKX 交易对的计价币种一致")
-            items.append(Item(category, name, focus, symbol, provider, currency))
+            items.append(Item(category, name, focus, symbol, provider, currency,
+                              decimal_places=decimal_places))
     calendar = None
     if "ipo_calendar" in raw:
         section = raw["ipo_calendar"]

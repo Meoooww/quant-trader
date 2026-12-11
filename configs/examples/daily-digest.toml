@@ -1,4 +1,4 @@
-# 仅提供信息。IPO 自动抓取三地公开日历，其余名单和重点由用户指定；不做投资判断。
+# 仅提供信息。港美 IPO 读取 OpenD，内地 IPO 暂用东方财富日历，其余名单和重点由用户指定；不做投资判断。
 # 复制至 configs/local/daily-digest.toml；预览后启用。现有通知凭据仍在 notifications.toml。
 # 仅控制自动推送；手动 daily-digest send 每次都会重新抓取并发送。
 enabled = false
@@ -16,6 +16,7 @@ days_ahead = 14
 focus = []
 
 # 以下是其他类别的配置示例。
+# 每项独立设置 decimal_places（0–18）：0 不显示小数，1 显示一位；不足补零，超出截去。
 
 [[crypto]]
 name = "BTC"
@@ -23,32 +24,74 @@ symbol = "BTC-USDT"
 provider = "okx"
 currency = "USDT"
 focus = false
+decimal_places = 0
+
+[[gold]]
+name = "黄金"
+provider = "metalsdev"
+focus = false
+decimal_places = 0
 
 [[indices]]
 name = "纳指"
 symbol = "^IXIC"
 provider = "yahoo"
 focus = false
+decimal_places = 0
 
 [[stocks]]
 name = "NVDA"
-symbol = "NVDA"
-provider = "yahoo"
+symbol = "US.NVDA"
+provider = "opend"
 currency = "USD"
 focus = false
+decimal_places = 0
 
 [[stocks]]
 name = "PDD"
-symbol = "PDD"
-provider = "yahoo"
+symbol = "US.PDD"
+provider = "opend"
 currency = "USD"
 focus = false
+decimal_places = 0
 
 [[stocks]]
 name = "MU"
-symbol = "MU"
-provider = "yahoo"
+symbol = "US.MU"
+provider = "opend"
 currency = "USD"
 focus = false
+decimal_places = 0
+
+[[stocks]]
+name = "长江电力"
+symbol = "SH.600900"
+provider = "opend"
+currency = "CNY"
+focus = false
+decimal_places = 0
+
+[[stocks]]
+name = "中国银行"
+symbol = "SH.601988"
+provider = "opend"
+currency = "CNY"
+focus = false
+decimal_places = 0
+
+[[usd]]
+name = "美元汇率"
+provider = "metalsdev"
+focus = false
+decimal_places = 0
+
+[[treasury]]
+name = "美国 2 年期国债"
+provider = "treasury"
+focus = false
+decimal_places = 0
+
+# Metals.Dev API key: configs/local/metals.toml; METALS_DEV_API_KEY optionally overrides it.
+# Treasury yields are the latest available daily 2-year par yield.
 
 # SPCX 在需求中是占位示例，确认实际证券及行情代码后再添加，程序不猜测映射。

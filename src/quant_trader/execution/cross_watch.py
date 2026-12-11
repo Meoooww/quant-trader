@@ -14,6 +14,7 @@ from quant_trader.notifications.cross_spot import CrossNotifications
 from quant_trader.monitoring import scan_history
 from quant_trader.strategies.btc_basis import dec
 
+from quant_trader.monitoring.watch_memory import WatchMemory
 from quant_trader.runtime_paths import PATHS
 
 WATCH = PATHS.cross_watch
@@ -122,6 +123,8 @@ def run():
     with locked(WATCH / "lock"), sqlite3.connect(PATHS.paper_wallet) as db:
         state = json.loads(status.read_text()) if status.exists() else {"cycles":0}
         state.update(started=now(),mode="running",interval_seconds=INTERVAL)
+        memory = WatchMemory("cross-watch")
+        memory.record("start", state)
         notifications = None
         while not stop.is_set():
             start = time.monotonic()
@@ -145,8 +148,10 @@ def run():
             except Exception as exc:
                 state["notifications"] = error_text(exc)
             spot.write(status,state)
+            memory.record("sample", state)
             stop.wait(max(1, INTERVAL-(time.monotonic()-start)))
         state.update(mode="stopped",heartbeat=now())
+        memory.record("exit", state)
         spot.write(status,state)
         if notifications is not None:
             notifications.service.close()

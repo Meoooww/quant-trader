@@ -31,7 +31,7 @@ Python 包采用源码可编辑安装。应用日志和后台进程的标准输�
 
 未来测试按被测模块组织；需要联网或下单的检查与离线测试分开，显式手动启动。
 
-每日通知通过 `cli.py` 进入 `notifications/daily_digest.py`。IPO 由 `data/ipo_calendar.py` 自动采集香港、内地、美国公开日历，`notifications/ipo_digest.py` 按日程生成摘要，不判断投资价值；其他名单和重点仍取自用户配置。`data/digest_quotes.py` 负责公开行情及时间、币种校验，不依赖交易网关；通知模块负责固定格式、定时和每日去重。推送原文直接保存在独立的 `notifications/daily-digest` 通知账本，看板只读原文并提供 IPO 源站链接；完整 IPO 查询按需重取公开日历，不另建行情数据库。操作见[每日通知手册](runbooks/每日通知.md)。
+每日通知通过 `cli.py` 进入 `notifications/daily_digest.py`。IPO 由 `data/ipo_calendar.py` 通过 `data/opend.py` 读取港美近期名单，内地暂用东方财富日历以保留北交所覆盖，`notifications/ipo_digest.py` 按日程生成摘要，不判断投资价值；其他名单和重点仍取自用户配置。`data/digest_quotes.py` 负责 OpenD/HTTP 行情及时间、币种校验，支持 FRED 指数与美债正式 API（需密钥），不依赖交易网关；通知模块负责固定格式、定时和每日去重。推送原文直接保存在独立的 `notifications/daily-digest` 通知账本，看板只读原文并提供 IPO 源站链接；完整 IPO 查询按需重取当前来源（OpenD 不保证完整历史），不另建行情数据库。操作见[每日通知手册](runbooks/每日通知.md)。
 
 ## 运行数据目录：长期约定
 
