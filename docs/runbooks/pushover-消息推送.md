@@ -1,5 +1,33 @@
 ## 消息推送
 
+### Pushover 网络权限
+
+本项目已获用户授权，通过 HTTPS 访问 `api.pushover.net` 发送订单通知和测试提醒。在用户级配置 `~/.codex/config.toml` 中做一次以下设置，之后直接运行 `codex` 即可。此默认配置也适用于该用户在其他项目中新开的 CLI 会话。
+
+1. 在文件顶部、第一个 TOML 表之前设置 `default_permissions = "pushover"`。
+2. 在已有的 `[features]` 表内设置 `network_proxy = true`。
+3. 在文件末尾添加以下权限配置，允许代理解析并访问 Pushover 的精确域名。
+
+```toml
+[permissions.pushover]
+extends = ":workspace"
+
+[permissions.pushover.network]
+enabled = true
+
+[permissions.pushover.network.domains]
+"api.pushover.net" = "allow"
+```
+
+保存后在 Mac 终端运行 `codex app-server --print-startup-config` 检查配置能否加载。然后运行 `codex` 开启新会话，让 Codex 在沙箱内执行以下连通性检查。
+
+```bash
+curl -sS --max-time 5 -o /dev/null -w '%{http_code}\n' https://api.pushover.net/
+```
+
+返回 `200` 表示该会话已通过 HTTPS 默认端口 443 访问服务首页。若仍提示域名解析失败，请检查上层受管策略是否允许该域名。
+
+### 配置写入
 三期每日信息通知见[每日通知手册](每日通知.md)：自动抓取三地 IPO、配置其他名单、预览行情、定时推送及查看独立看板板块；重点由用户指定，不做投资判断。
 
 在 Mac 终端执行下面的命令，打开本地配置文件。找到 `[pushover]` 小节，把三个字段引号里的占位符替换为自己的值并保存。

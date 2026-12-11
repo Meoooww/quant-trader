@@ -25,7 +25,7 @@
 | `tests/` | 按被测模块组织的测试 |
 | `configs/examples/` | 可提交的配置模板 |
 | `configs/local/` | 本机配置与凭据，不提交 Git |
-| `docs/runbooks/` | 启动、排障、验收手册 |
+| `docs/runbooks/` | 各项配置的获取、写入手册、启动、排障、验收手册 |
 | `docs/incidents/` | 故障记录，保留发生时的路径和命令 |
 | `research/` | 实验与 Notebook |
 | `var/` | 新增运行数据、通知数据库和报告，不提交 Git |
@@ -39,9 +39,9 @@
 
 | 目录 | 去这里查什么 | 常用位置 |
 | --- | --- | --- |
-| `strategies/` | 策略为什么下单、两腿是否配平、盈亏多少 | 跨平台：`cross-spot/<demo或paper>/binance-okx-main/` 下有 `scans.sqlite3` 和按编号保存的 `trades/*.json`；纸上成交、库存和通知发布游标在 paper 实例的 `paper.sqlite3`。期现：`cash-and-carry/demo/okx-<UID>/basis.sqlite3`；离线回放在 `cash-and-carry/replay/main/basis.sqlite3`。 |
+| `strategies/` | 策略为什么下单、两腿是否配平、盈亏多少 | 跨平台：`cross-spot/<demo或paper>/binance-okx-main/` 下有 `scans.sqlite3` 和按编号保存的 `trades/*.json`；纸上成交、库存和通知发布游标在 paper 实例的 `paper.sqlite3`；两个环境各自的 `performance.sqlite3` 保存分配本金和权益采样。期现：`cash-and-carry/demo/okx-<UID>/basis.sqlite3`；离线回放在 `cash-and-carry/replay/main/basis.sqlite3`。 |
 | `accounts/` | 单一平台的订单编号、账户操作凭据记录（不含 API 密钥） | `binance/<环境>/main/orders/` 保存手动下单编号；`okx/demo/<UID>/cash-preparation/` 保存模拟资金准备记录和回执。 |
-| `services/` | 盯盘心跳、后台配置和通知投递状态 | `cross-watch/main/` 和 `basis-watch/main/` 保存状态、运行锁及启动配置；期现看板页面在后者。跨平台看板启动配置在 `cross-dashboard/main/`。推送队列在 `notifications/<服务实例>/notifications.sqlite3`，富途按模拟账户别名的十六进制编码隔离。 |
+| `services/` | 盯盘心跳、后台配置和通知投递状态 | `cross-watch/main/` 和 `basis-watch/main/` 保存状态、运行锁及启动配置；期现看板页面在后者。跨平台看板启动配置在 `cross-dashboard/main/`，每日通知页面启动配置在 `daily-dashboard/main/`。推送队列在 `notifications/<服务实例>/notifications.sqlite3`，富途按模拟账户别名的十六进制编码隔离。 |
 | `logs/` | 程序报错、启动和退出 | `runtime.log`、归档和各服务的标准输出、错误日志。 |
 
 扫描明细保留 7 天，每日汇总长期保存。不要重建旧顶层目录、设置双写或从目录是否存在猜测账本位置。迁移快照置于项目的 `.runtime-backups/`（不进 Git），不作为运行数据源。完整设计见[长期目录约定](docs/architecture.md#运行数据目录长期约定)。
@@ -57,33 +57,6 @@
 - 模拟盘与实盘复用策略，通过配置区分环境和账户；运行数据按环境、账户、策略实例隔离。
 - 自有改造留在本仓库，不因增加业务功能直接修改相邻的上游框架仓库。
 
-## Pushover 网络权限
-
-本项目已获用户授权，通过 HTTPS 访问 `api.pushover.net` 发送订单通知和测试提醒。在用户级配置 `~/.codex/config.toml` 中做一次以下设置，之后直接运行 `codex` 即可。此默认配置也适用于该用户在其他项目中新开的 CLI 会话。
-
-1. 在文件顶部、第一个 TOML 表之前设置 `default_permissions = "pushover"`。
-2. 在已有的 `[features]` 表内设置 `network_proxy = true`。
-3. 在文件末尾添加以下权限配置，允许代理解析并访问 Pushover 的精确域名。
-
-```toml
-[permissions.pushover]
-extends = ":workspace"
-
-[permissions.pushover.network]
-enabled = true
-
-[permissions.pushover.network.domains]
-"api.pushover.net" = "allow"
-```
-
-保存后在 Mac 终端运行 `codex app-server --print-startup-config` 检查配置能否加载。然后运行 `codex` 开启新会话，让 Codex 在沙箱内执行以下连通性检查。
-
-```bash
-curl -sS --max-time 5 -o /dev/null -w '%{http_code}\n' https://api.pushover.net/
-```
-
-返回 `200` 表示该会话已通过 HTTPS 默认端口 443 访问服务首页。若仍提示域名解析失败，请检查上层受管策略是否允许该域名。
-
 ## 修改与验证
 
 - 结构调整同步更新导入、测试和启动文档，不顺带修改策略参数、交易日期或下单行为。
@@ -94,3 +67,9 @@ curl -sS --max-time 5 -o /dev/null -w '%{http_code}\n' https://api.pushover.net/
 - 改动后运行相关离线测试；环境限制须如实记录，不将发送接口成功等同于设备收到通知。
 - 目录职责调整时更新本文；架构说明保留设计原因与兼容限制，避免维护两份互相矛盾的约定。
 
+## 用户偏好
+
+尽量简单的方式沟通，先说实现的功能会是什么样，然后谈技术或金融上的推荐方案
+考虑到未来可能是大公司，我们的方案要与成熟系统可兼容，设计解耦，可拓展
+方案，keep simple and valid，确保能快速上模拟盘看效果，且避免成熟交易系统的重大缺陷，这并不意味着允许防御性表达或过度防御性编程
+套利看板顶部只显示策略总盈亏，下方显示策略资金权益曲线（X 轴时间，Y 轴资金额），仅统计分配给该策略的资金；期现使用 18765，跨平台使用 18766，每日通知独立使用 18777。

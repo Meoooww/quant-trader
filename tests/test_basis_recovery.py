@@ -147,3 +147,27 @@ class RecoveryTests(unittest.TestCase):
         self.tick = START
         action,_ = next_action(self.g,state,START+5000)
         self.assertEqual(action[:3],("future","sell",dec(6)))
+
+    def test_cross_strategy_sale_is_excluded_but_unexplained_change_still_blocks(self):
+        self.seed(".1", "10")
+        self.cycle()
+        self.g.account.side_effect = None
+        self.g.account.return_value = dict(uid="42", balance={"BTC":{"cashBal":"0.09988012"}},
+                                           positions=[{"pos":"-10"}], pending=[])
+        with patch("quant_trader.execution.okx_demo.cross_spot_changes",
+                   return_value=(dec("-0.00011988"), [{"billId":"proof"}])) as changes:
+            report = self.cycle()
+            check = next(e["data"] for e in reversed(report["events"]) if "matches" in e["data"])
+            self.assertTrue(check["verified_pair"])
+            self.assertEqual(check["account_spot_change"], "0.09988012")
+            self.assertEqual(check["cross_spot_change"], "-0.00011988")
+            self.assertEqual(check["spot_btc"], "0.1")
+            self.g.order.assert_not_called()
+            self.g.account.return_value["balance"]["BTC"]["cashBal"] = "0.09"
+            report = self.cycle()
+            check = next(e["data"] for e in reversed(report["events"]) if "matches" in e["data"])
+            self.assertFalse(check["matches"])
+            self.g.order.assert_not_called()
+            self.g.account.return_value["uid"] = "wrong-account"
+            with self.assertRaisesRegex(ValueError, "所属账户"):
+                self.cycle()

@@ -106,13 +106,15 @@ def risk_alarm(ledger, uid, service, current):
         start = trade["start"]
         if last:
             check = json.loads(last["data"])
-            if check.get("verified_pair") or check.get("fee_tail"):
+            if check.get("verified_pair") or check.get("fee_tail") or check.get("residual_accepted"):
                 return
             # Start a new alarm interval if a previously balanced account diverges.
-            previous = db.execute("SELECT ts FROM events WHERE trade=? AND json_extract(data,'$.verified_pair')=1 ORDER BY seq DESC LIMIT 1", (trade["id"],)).fetchone()
+            previous = db.execute("""SELECT seq FROM events WHERE trade=? AND kind='reconcile'
+                AND (json_extract(data,'$.verified_pair')=1 OR json_extract(data,'$.fee_tail')=1
+                     OR json_extract(data,'$.residual_accepted')=1) ORDER BY seq DESC LIMIT 1""", (trade["id"],)).fetchone()
             if previous:
-                first = db.execute("SELECT min(ts) FROM events WHERE trade=? AND ts>? AND json_extract(data,'$.verified_pair')=0", (trade["id"],previous["ts"])).fetchone()
-                start = first[0] or current
+                first = db.execute("SELECT ts FROM events WHERE trade=? AND seq>? AND kind='reconcile' AND json_type(data,'$.matches') IS NOT NULL ORDER BY seq LIMIT 1", (trade["id"],previous["seq"])).fetchone()
+                start = first[0] if first else current
             detail = f"最近账户核对：现货变化 {check['spot_btc']} BTC，期货空头 {check['short_btc']} BTC"
         else:
             detail = "尚无此次开仓后的账户快照"

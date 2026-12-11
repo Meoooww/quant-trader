@@ -68,3 +68,11 @@ var/
 **扫描历史的具体位置。** 每个策略实例的 `scans.sqlite3` 回答“看到过哪些机会、为什么没下单”；`services/cross-watch/main/status.json` 只回答“程序现在是否正常”。扫描历史已分别写入 `strategies/cross-spot/demo/binance-okx-main/scans.sqlite3`（BTC）和相应的 `paper/` 路径（PAXG）。
 
 **迁移与恢复。** 旧目录已退役；一份账本只有一个运行路径。迁移前的 SQLite 快照、旧目录和路径映射存放在项目根目录的 `.runtime-backups/var-layout-*/`，不提交 Git。历史事故文档保留当时路径，复盘时使用现行账本位置。停机迁移不撤单或平仓；重新开交易服务前核对模拟账户挂单、持仓和本地未完成交易。
+
+## 策略看板与权益采样
+
+期现页面在 `monitoring/okx_page.py`，`basis_performance.py` 从期现账本重建策略盈亏；跨平台页面和只读估值采样分别在 `monitoring/cross_page.py`、`cross_performance.py`。图表由 `equity_chart.py` 复用。跨平台采样随看板服务每分钟运行，读取同环境行情与成交账本，不发送订单；固定本金和采样按 demo/paper 存入对应策略实例的 `performance.sqlite3`，页面请求只读取快照。
+
+每日通知页面由 `monitoring/daily_page.py`、`daily_dashboard.py` 独立提供于 18777，读取原通知账本，和原有通知调度、推送进程分离。跨平台 18766 不再嵌入通知原文。启动维护见[看板手册](runbooks/期现看板.md)和[每日通知手册](runbooks/每日通知.md)。
+
+跨平台恢复由 `execution/cross_recovery.py` 执行，原订单和恢复尝试共用原交易账本，恢复意图先于网络请求落盘；`cross_orders.py` 统一枚举原单与恢复单，供核对、补账、通知和看板使用，避免漏计或重复计入成交。明确终态可持久复用；未知结果保留原编号核对。已发订单均确认结束后，无敞口、容差内的已确认配对，或不超过阈值的本笔剩余现货可以解除暂停；剩余现货按笔判断、不累计历史零头，次数/亏损上限及无法自动处置的原因保存在原交易中。

@@ -1,0 +1,37 @@
+"""Attribute shared-account BTC changes using cross-strategy orders and OKX bills."""
+import json
+
+from quant_trader.execution.cross_orders import entries
+from quant_trader.runtime_paths import PATHS
+from quant_trader.strategies.btc_basis import dec
+
+
+def cross_spot_changes(gateway, uid, start, end):
+    known = set()
+    for path in PATHS.cross_journal("demo").glob("*.json"):
+        record = json.loads(path.read_text())
+        if record.get("asset") != "BTC" or str(record.get("accounts", {}).get("okx")) != uid:
+            continue
+        for _, side, order in entries(record):
+            if record["plan"][side] == "okx" and order and order.get("order"):
+                known.add(str(order["order"]))
+    if not known:
+        return dec(0), []
+    bills, cursors = {}, set()
+    params = dict(ccy="BTC", instType="SPOT", type="2", begin=str(start), end=str(end), limit="100")
+    while True:
+        page = gateway.api("account/bills-archive", params.copy())
+        for row in page:
+            if (row.get("ordId") in known and row.get("ccy") == "BTC"
+                    and row.get("instType") == "SPOT" and row.get("type") == "2"
+                    and row.get("instId") == "BTC-USDT" and start < int(row["ts"]) <= end):
+                # balChg already includes any BTC fee. One bill is counted once.
+                bills[row["billId"]] = {k: row[k] for k in ("billId", "ordId", "ts", "balChg")}
+        if len(page) < 100:
+            break
+        cursor = page[-1]["billId"]
+        if cursor in cursors:
+            raise ValueError("OKX 账户账单分页未前进")
+        cursors.add(cursor)
+        params["after"] = cursor
+    return sum((dec(row["balChg"]) for row in bills.values()), dec(0)), list(bills.values())

@@ -9,8 +9,10 @@ from uuid import uuid4
 import requests
 
 from quant_trader.execution.basis_ledger import Ledger, client_id
+from quant_trader.execution.basis_accounting import cross_spot_changes
 from quant_trader.execution.basis_recovery import ENTRY_MS, act, next_action, submit
 from quant_trader.execution.basis_sizing import size_pair
+from quant_trader.execution.arbitrage_thresholds import residual_tolerance, within_tolerance
 from quant_trader.gateways.okx.basis_demo import DemoError, now_ms
 from quant_trader.runtime_paths import PATHS, ROOT
 from quant_trader.strategies.btc_basis import DAY, dec, number, positive
@@ -191,28 +193,37 @@ def _reconcile(gateway, ledger, trade, *, manage):
             status = "unknown"
         ledger.record(trade,f"order:{oid}:{row['uTime']}:{status}","status",max(now_ms(),state.start),
                       oid=oid,status=status,reason=row.get("cancelSourceReason") or "")
+    account_at = now_ms()
     acct = gateway.account(plan["spot"],plan["contract"])
     state = ledger.state(trade)
-    actual_spot = dec(acct["balance"].get("BTC",{}).get("cashBal") or 0)-dec(plan["spot_baseline"])
+    raw_spot = dec(acct["balance"].get("BTC",{}).get("cashBal") or 0)-dec(plan["spot_baseline"])
+    external, bills = dec(0), []
+    if raw_spot != state.spot:
+        uid = ledger.inspect(trade)["scope"].removeprefix("OKX_DEMO/")
+        if acct.get("uid") != uid:
+            raise ValueError("无法确认跨策略账单所属账户")
+        external, bills = cross_spot_changes(gateway, uid, state.start, account_at)
+    actual_spot = raw_spot - external
     actual_short = -sum((dec(p["pos"]) for p in acct["positions"]),dec(0))*dec(plan["btc_per_contract"])
     ts = now_ms()
-    fee_tail = bool(plan.get("sizing") == "cash-depth" and plan.get("fee_type") == "0"
-                    and not (state.pending or acct["pending"]) and actual_spot == state.spot
-                    and actual_short == state.short == dec(plan["qty"])
-                    and 0 < actual_spot - actual_short <= dec(plan["spot_step"])
-                    and actual_spot - actual_short < dec(plan["spot_min"]))
+    tolerance = residual_tolerance("basis")
+    reference_px = abs(state.spot_flow) / state.spot if state.spot > 0 else dec(0)
+    reference_px = max([reference_px] + [dec(p.get("markPx") or 0) for p in acct["positions"]])
+    residual_usd = abs(actual_spot-actual_short)*reference_px*positive(plan["fx"])
+    fee_tail = bool(not (state.pending or acct["pending"]) and actual_spot == state.spot > 0
+                    and actual_short == state.short > 0 and actual_spot != actual_short
+                    and reference_px > 0 and within_tolerance(residual_usd, tolerance))
     ledger.record(trade,f"checked:{uuid4().hex}", "reconcile",ts, spot_btc=number(actual_spot),
+                  account_spot_change=number(raw_spot), cross_spot_change=number(external), cross_spot_bills=bills,
                   short_btc=number(actual_short),pending=[o["ordId"] for o in acct["pending"]],
                   matches=actual_spot==state.spot and actual_short==state.short,
-                  fee_tail=fee_tail, verified_pair=bool(not state.pending and not acct["pending"] and actual_spot==state.spot==state.short==actual_short))
+                  fee_tail=fee_tail, residual_usd=number(residual_usd), residual_tolerance_usd=number(tolerance),
+                  verified_pair=bool(not state.pending and not acct["pending"] and actual_spot==state.spot==state.short==actual_short))
     matches = state.spot == actual_spot and state.short == actual_short
     exposure = actual_spot - actual_short
     action = None
     uncertain = bool(state.pending or acct["pending"] or not matches)
-    if fee_tail:
-        ledger.record(trade, "fee-tail:"+number(exposure), "risk", ts,
-                      message=f"已对冲 {number(actual_short)} BTC，手续费取整后还有 {number(exposure)} BTC 现货尾差，低于最小卖量")
-    elif uncertain or exposure:
+    if not fee_tail and (uncertain or exposure):
         observed = (f"账户现货变化 {number(actual_spot)} BTC，期货空头 {number(actual_short)} BTC，"
                     f"净敞口 {number(exposure)} BTC")
         ledger.record(trade,f"observed:{actual_spot}:{actual_short}:{len(state.orders)}","risk",ts,
@@ -229,7 +240,7 @@ def _reconcile(gateway, ledger, trade, *, manage):
     if not uncertain and not exposure and actual_spot > 0:
         ledger.record(trade, f"paired:{len(state.orders)}:{number(actual_spot)}", "paired", ts,
                       qty_btc=number(actual_spot))
-    if not (uncertain or exposure) and state.short and actual_short == state.short and len(acct["positions"]) == 1:
+    if not uncertain and (not exposure or fee_tail) and state.short and actual_short == state.short and len(acct["positions"]) == 1:
         pos = acct["positions"][0]
         spot_book = gateway.book(plan["spot"])
         if spot_book["bids"] and all(pos.get(k) for k in ("margin","upl","mmr","markPx")):
