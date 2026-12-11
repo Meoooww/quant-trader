@@ -33,6 +33,10 @@ Python 包采用源码可编辑安装。应用日志和后台进程的标准输�
 
 每日通知通过 `cli.py` 进入 `notifications/daily_digest.py`。IPO 由 `data/ipo_calendar.py` 通过 `data/opend.py` 读取港美近期名单，内地暂用东方财富日历以保留北交所覆盖，`notifications/ipo_digest.py` 按日程生成摘要，不判断投资价值；其他名单和重点仍取自用户配置。`data/digest_quotes.py` 负责 OpenD/HTTP 行情及时间、币种校验，支持 FRED 指数与美债正式 API（需密钥），不依赖交易网关；通知模块负责固定格式、定时和每日去重。推送原文直接保存在独立的 `notifications/daily-digest` 通知账本，看板只读原文并提供 IPO 源站链接；完整 IPO 查询按需重取当前来源（OpenD 不保证完整历史），不另建行情数据库。操作见[每日通知手册](runbooks/每日通知.md)。
 
+独立 IPO 评估通过 `cli.py` 的 `ipo-watch` 入口运行。`data/cibo.py` 保留 Cibo 原始响应，`data/ipo_valuation.py` 只查询人工指定的同行及汇率；`strategies/ipo_config.py` 校验本地假设与费用，`strategies/ipo_hk.py` 用确定性公式计算平均获配率、估值及中一手净利润。财报明确区分归母与总利润、完整年度与中期、币种与单位，缺失输入只阻止受影响的结果。预测使用孖展模块的 `forecast_final_multiple`，不混用 Cibo 模型中位数。美股、A 股共享候选记录和评估入口，尚无规则时显示待导入。
+
+`notifications/ipo_watch.py` 管理独立日程、SQLite 评估记录和已有通知队列。先保存输入与评估，再按本地日期的稳定标识入队；中断后从通知队列判断是否已发布，不因重启或配置变化重复生成当天推送。传输超时沿用现有重试语义，不承诺设备端严格一次。原始响应保留 7 天，定时/手动发送的标准化计算输入、结果及假设长期保留；普通预览保留 7 天。完整历史响应不会混入实时计算。`scripts/ipo_watch.py` 仅安装和管理 LaunchAgent；本功能不访问交易账户或提交订单。操作见[港股 IPO 手册](runbooks/港股IPO.md)。
+
 ## 运行数据目录：长期约定
 
 现有目录的实际用途见 [AGENTS.md](../AGENTS.md#var-运行数据)。所有运行账本、服务和看板通过 `src/quant_trader/runtime_paths.py` 定位到以下四类目录。第一层回答“我来查什么”，第二层才区分策略、平台或服务：

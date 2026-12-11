@@ -5,3 +5,7 @@ passphrase = ""
 [network]
 # GET /api/v5/account/config 短暂断线后的额外尝试次数，0 表示关闭。
 account_config_retries = 3
+
+[basis]
+# 每笔允许的尾差（USD），严格小于此值免告警；0 禁用，不累计历史尾差。
+residual_tolerance_usd = "0.01"

@@ -48,6 +48,8 @@
 
 每日通知的原文和投递状态存于 `services/notifications/daily-digest/notifications.sqlite3`，独立后台启动清单存于 `services/daily-digest/main/`；看板只读原文。港美 IPO 通过 OpenD 查询近期名单，内地 IPO 暂由东方财富日历采集（保留北交所覆盖）；股票可用 OpenD 快照，FRED 指数/美债 API 需独立密钥，其他名单、市场范围和重点标记由用户在 `configs/local/daily-digest.toml` 维护；仅按日程展示，不实现投资分类、评级或申购判断。
 
+独立 IPO 盯盘由 `data/cibo.py` 采集港股发行与孖展数据，`data/ipo_valuation.py` 补充用户选定同行行情及汇率，`strategies/ipo_hk.py` 按喵喵规则评估，`notifications/ipo_watch.py` 负责日程、记录与推送。配置沿用 `configs/local/ipo-hk.toml`，不创建 Cibo 密钥配置。评估与原始资料在 `services/ipo-watch/main/evaluations.sqlite3`，原始响应保留 7 天，定时/手动发送评估摘要长期保留；通知队列在 `services/notifications/ipo-watch/`。均由 `runtime_paths.py` 定位。美股和 A 股复用日历采集入口，未提供本市场规则时记录待导入，不套用港股规则。启动见 [港股 IPO 手册](docs/runbooks/港股IPO.md)。
+
 ## 模块边界
 
 - 业务代码放入 `quant_trader` 包，使用包导入；从仓库根目录按 README 启动。
