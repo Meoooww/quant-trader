@@ -142,10 +142,6 @@ class Position:
                               bond_usd=bond, edge_usd=net-bond, end_ts=ts, fx=fx)
             return (f"已核对空仓，净{'赚' if net >= 0 else '亏'} {number(abs(net))} 美元，"
                     f"比短债{'多' if net >= bond else '少'} {number(abs(net-bond))} 美元")
-        elif kind == "residual":
-            if (self.pending or self.short or self.spot != dec(data["spot_btc"])
-                    or not 0 < dec(data["residual_usd"]) < positive(data["tolerance_usd"])):
-                raise ValueError("尾差尚未确认或超过限额")
         elif kind != "reconcile":
             raise ValueError(f"Unknown event {kind}")
         return None
@@ -315,7 +311,7 @@ class Ledger:
                     f"{stamp(ts)} {message}\n交易 {trade} {data.get('oid','')}", priority=int(kind == "risk"))
                 notice = n.to_json()
             self._insert(db, trade, key, kind, ts, data, notice)
-            if kind in ("close", "residual"):
+            if kind == "close":
                 db.execute("UPDATE trades SET active=0 WHERE id=?", (trade,))
             return True
 

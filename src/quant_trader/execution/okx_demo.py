@@ -19,17 +19,6 @@ from quant_trader.strategies.btc_basis import DAY, dec, number, positive
 DEMO_BUDGET_USD = dec("1000")
 
 
-def residual_tolerance():
-    path = ROOT / "configs/local/okx-demo.toml"
-    if not path.exists():
-        return dec(0)
-    with path.open("rb") as source:
-        value = dec(tomllib.load(source).get("basis", {}).get("residual_tolerance_usd", "0"))
-    if value < 0:
-        raise ValueError("basis.residual_tolerance_usd 不能为负数")
-    return value
-
-
 def public_quote(gateway, contract=None):
     plan = gateway.snapshot({"contract": contract})
     spot, future = gateway.books(plan["spot"], plan["contract"])
@@ -207,32 +196,23 @@ def _reconcile(gateway, ledger, trade, *, manage):
     actual_spot = dec(acct["balance"].get("BTC",{}).get("cashBal") or 0)-dec(plan["spot_baseline"])
     actual_short = -sum((dec(p["pos"]) for p in acct["positions"]),dec(0))*dec(plan["btc_per_contract"])
     ts = now_ms()
-    matches = state.spot == actual_spot and state.short == actual_short
-    exposure = actual_spot - actual_short
-    uncertain = bool(state.pending or acct["pending"] or not matches)
-    tolerance = residual_tolerance()
-    residual_usd = None
-    if not uncertain and exposure and tolerance:
-        quote = gateway.api("market/index-tickers", {"instId":"BTC-USD"}, private=False)[0]
-        if not 0 <= now_ms() - int(quote["ts"]) < 60000:
-            raise ValueError("BTC/USD 尾差估值过期")
-        price = positive(quote["idxPx"])
-        residual_usd = abs(exposure) * price
-        # Only this reconciled trade's remainder is valued; prior tails stay in its baseline.
-        state.plan.update(residual_tolerance_usd=number(tolerance), residual_price_usd=number(price))
-    accepted = residual_usd is not None and residual_usd < tolerance
+    fee_tail = bool(plan.get("sizing") == "cash-depth" and plan.get("fee_type") == "0"
+                    and not (state.pending or acct["pending"]) and actual_spot == state.spot
+                    and actual_short == state.short == dec(plan["qty"])
+                    and 0 < actual_spot - actual_short <= dec(plan["spot_step"])
+                    and actual_spot - actual_short < dec(plan["spot_min"]))
     ledger.record(trade,f"checked:{uuid4().hex}", "reconcile",ts, spot_btc=number(actual_spot),
                   short_btc=number(actual_short),pending=[o["ordId"] for o in acct["pending"]],
-                  matches=matches, residual_accepted=accepted,
-                  residual_usd=number(residual_usd) if residual_usd is not None else None,
-                  residual_tolerance_usd=number(tolerance),
-                  verified_pair=bool(not uncertain and not exposure))
-    if accepted and not actual_short:
-        ledger.record(trade, "residual", "residual", ts, spot_btc=number(actual_spot),
-                      residual_usd=number(residual_usd), tolerance_usd=number(tolerance))
-        return ledger.inspect(trade)
-    if uncertain or (exposure and not accepted):
-        action = None
+                  matches=actual_spot==state.spot and actual_short==state.short,
+                  fee_tail=fee_tail, verified_pair=bool(not state.pending and not acct["pending"] and actual_spot==state.spot==state.short==actual_short))
+    matches = state.spot == actual_spot and state.short == actual_short
+    exposure = actual_spot - actual_short
+    action = None
+    uncertain = bool(state.pending or acct["pending"] or not matches)
+    if fee_tail:
+        ledger.record(trade, "fee-tail:"+number(exposure), "risk", ts,
+                      message=f"已对冲 {number(actual_short)} BTC，手续费取整后还有 {number(exposure)} BTC 现货尾差，低于最小卖量")
+    elif uncertain or exposure:
         observed = (f"账户现货变化 {number(actual_spot)} BTC，期货空头 {number(actual_short)} BTC，"
                     f"净敞口 {number(exposure)} BTC")
         ledger.record(trade,f"observed:{actual_spot}:{actual_short}:{len(state.orders)}","risk",ts,
@@ -249,7 +229,7 @@ def _reconcile(gateway, ledger, trade, *, manage):
     if not uncertain and not exposure and actual_spot > 0:
         ledger.record(trade, f"paired:{len(state.orders)}:{number(actual_spot)}", "paired", ts,
                       qty_btc=number(actual_spot))
-    if not uncertain and (not exposure or accepted) and state.short and actual_short == state.short and len(acct["positions"]) == 1:
+    if not (uncertain or exposure) and state.short and actual_short == state.short and len(acct["positions"]) == 1:
         pos = acct["positions"][0]
         spot_book = gateway.book(plan["spot"])
         if spot_book["bids"] and all(pos.get(k) for k in ("margin","upl","mmr","markPx")):

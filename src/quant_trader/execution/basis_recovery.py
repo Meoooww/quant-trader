@@ -45,11 +45,10 @@ def next_action(gateway, state, deadline):
                and now_ms() < min(deadline, p["expiry"]))
     if opening:
         hedge = delta
-        unit = positive(p["btc_per_contract"]) * positive(p["contract_step"])
-        target = (delta / unit).to_integral_value(rounding=ROUND_DOWN) * unit
-        if (p.get("residual_price_usd") and
-                (delta - target) * positive(p["residual_price_usd"]) < dec(p["residual_tolerance_usd"])):
-            hedge = target
+        if p.get("sizing") == "cash-depth" and p.get("fee_type") == "0":
+            target = positive(p["qty"])
+            if 0 <= delta - target <= positive(p["spot_step"]):
+                hedge = target
         qty = hedge / positive(p["btc_per_contract"])
         if on_grid(qty, p["contract_min"], p["contract_step"]):
             book = gateway.book(p["contract"])

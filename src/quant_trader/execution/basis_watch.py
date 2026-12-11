@@ -86,10 +86,8 @@ class Watch:
             return ("unfunded" if "模拟账户可用" in reason else "scanning"), reason
         position = report["position"]
         checks = [e["data"] for e in report["events"] if e["kind"]=="reconcile" and "matches" in e["data"]]
-        if checks and checks[-1].get("residual_accepted"):
-            if not position["short_btc"]:
-                return "residual", f"本笔已结束，留存现货尾差 {position['exposure_btc']} BTC，可继续开仓"
-            return "holding_tail", f"持有配对仓位，尾差 {checks[-1]['residual_usd']} USD，低于配置限额"
+        if checks and checks[-1].get("fee_tail"):
+            return "holding_tail", f"已对冲 {checks[-1]['short_btc']} BTC，剩余现货尾差 {position['exposure_btc']} BTC"
         if position["pending"] or position["exposure_btc"] or (checks and (not checks[-1]["matches"] or checks[-1]["pending"])):
             risk = next((e["data"]["message"] for e in reversed(report["events"]) if e["kind"] == "risk"), "正在核对交易所敞口")
             return "attention", f"{risk} · {report['id']}"
@@ -108,7 +106,7 @@ def risk_alarm(ledger, uid, service, current):
         start = trade["start"]
         if last:
             check = json.loads(last["data"])
-            if check.get("verified_pair") or check.get("residual_accepted"):
+            if check.get("verified_pair") or check.get("fee_tail"):
                 return
             # Start a new alarm interval if a previously balanced account diverges.
             previous = db.execute("SELECT ts FROM events WHERE trade=? AND json_extract(data,'$.verified_pair')=1 ORDER BY seq DESC LIMIT 1", (trade["id"],)).fetchone()

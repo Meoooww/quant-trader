@@ -3,30 +3,6 @@ import sys
 
 
 def main():
-    if sys.argv[1:2] == ["ipo-watch"]:
-        from quant_trader.strategies.ipo_config import DEFAULT_CONFIG
-        from quant_trader.notifications.ipo_watch import run
-        parser = argparse.ArgumentParser(description="IPO 每日采集与申购评估；港股使用 Cibo，不下单")
-        parser.add_argument("action", choices=("preview", "send", "once", "watch", "status", "export"))
-        parser.add_argument("--config", default=DEFAULT_CONFIG, help="ipo-hk.toml 路径")
-        parser.add_argument("--notification-config", help="复用 notifications.toml")
-        parser.add_argument("--replay", help="仅 preview：含 prospectus.json、predict.json 的离线目录")
-        parser.add_argument("--as-of", help="仅离线回放：带时区的 ISO 时间")
-        parser.add_argument("--output", help="导出完整评估和原始响应的 JSON 路径")
-        parser.add_argument("--report-id", help="export 的评估编号")
-        parser.add_argument("--wait", type=int, default=15, help="等待投递秒数，1–120")
-        args = parser.parse_args(sys.argv[2:])
-        if args.replay and args.action != "preview":
-            parser.error("--replay 仅用于 preview")
-        if args.as_of and not args.replay:
-            parser.error("--as-of 仅用于离线回放")
-        if args.output and args.action not in {"preview", "export"}:
-            parser.error("--output 仅用于 preview/export")
-        if args.action == "export" and not (args.report_id and args.output):
-            parser.error("export 需填写 --report-id 和 --output")
-        if not 1 <= args.wait <= 120:
-            parser.error("--wait 必须介于 1–120")
-        raise SystemExit(run(args))
     if sys.argv[1:2] == ["daily-digest"]:
         from quant_trader.notifications.digest_config import DEFAULT_CONFIG
         from quant_trader.notifications.daily_digest import run
@@ -49,7 +25,7 @@ def main():
     if sys.argv[1:2] == ["binance"]:
         from quant_trader.execution.binance_commands import main as binance
         return binance(sys.argv[2:])
-    parser = argparse.ArgumentParser(epilog="币安账户见 binance --help，跨平台双腿见 cross-spot --help，每日通知见 daily-digest --help，IPO 评估见 ipo-watch --help")
+    parser = argparse.ArgumentParser(epilog="币安账户见 binance --help，跨平台双腿见 cross-spot --help，每日通知见 daily-digest --help")
     modes = parser.add_mutually_exclusive_group()
     modes.add_argument("--binance-depth", choices=("BTCUSDT", "PAXGUSDT"),
                        help="读取指定币安现货交易对的五档公开盘口")

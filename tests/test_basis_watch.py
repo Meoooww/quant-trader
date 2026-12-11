@@ -22,21 +22,6 @@ class WatchRules(unittest.TestCase):
     @patch("quant_trader.execution.basis_watch.prepare")
     @patch("quant_trader.execution.basis_watch.ledger_for")
     @patch("quant_trader.execution.basis_watch.pending_notifications")
-    def test_residual_reports_finished_trade_without_exposure_warning(self,pending,ledger,prepare,reconcile):
-        ledger.return_value.active.return_value = "original"
-        reconcile.return_value = dict(id="original",decision={"reason":""},
-            events=[dict(kind="reconcile",data=dict(matches=True,residual_accepted=True,spot_btc="0.00000000989"))],
-            position={"pending":[],"short_btc":0,"exposure_btc":"0.00000000989"})
-        mode, detail = self.watch.tick()
-        self.assertEqual(mode,"residual")
-        self.assertIn("可继续开仓", detail)
-        prepare.assert_not_called()
-        reconcile.assert_called_once()
-
-    @patch("quant_trader.execution.basis_watch.reconcile")
-    @patch("quant_trader.execution.basis_watch.prepare")
-    @patch("quant_trader.execution.basis_watch.ledger_for")
-    @patch("quant_trader.execution.basis_watch.pending_notifications")
     def test_after_deadline_existing_exposure_keeps_reconciling(self,pending,ledger,prepare,reconcile):
         ledger.return_value.active.return_value = "original"
         reconcile.return_value = dict(id="original",decision={"reason":""},events=[],
