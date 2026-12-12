@@ -4,7 +4,6 @@ from logging.handlers import TimedRotatingFileHandler
 from quant_trader.runtime_paths import PATHS
 import sys
 import threading
-import time
 
 LOG_DIR = PATHS.logs
 
@@ -26,30 +25,3 @@ def setup():
         threading.excepthook = lambda a: logger.error(
             "thread %s", a.thread.name, exc_info=(a.exc_type, a.exc_value, a.exc_traceback))
     return logger
-
-
-def attach(engine):
-    from vnpy.event import EVENT_TIMER
-    from vnpy.trader.event import EVENT_LOG, EVENT_ORDER, EVENT_TRADE, EVENT_POSITION
-    from vnpy_ctastrategy.base import EVENT_CTA_LOG
-    logger = setup()
-    logger.info("START process=%s", __import__("os").getpid())
-    def record(event):
-        data = event.data
-        if event.type in (EVENT_LOG, EVENT_CTA_LOG):
-            logger.info("%s %s", getattr(data, "gateway_name", ""), data.msg)
-        else:
-            fields = ("vt_symbol", "vt_orderid", "status", "direction", "price", "volume", "traded")
-            logger.info("%s %s", event.type, {k: str(getattr(data, k)) for k in fields if hasattr(data, k)})
-    for event in (EVENT_LOG, EVENT_CTA_LOG, EVENT_ORDER, EVENT_TRADE, EVENT_POSITION):
-        engine.register(event, record)
-    last = [time.time(), 0]
-    def heartbeat(event):
-        now = time.time()
-        if now-last[0] > 10:
-            logger.warning("EVENT_LOOP_GAP %.1fs (sleep, scheduling or blocking call; inspect OS logs)", now-last[0])
-        last[0] = now
-        if now-last[1] >= 60:
-            logger.info("HEARTBEAT event_loop_alive")
-            last[1] = now
-    engine.register(EVENT_TIMER, heartbeat)

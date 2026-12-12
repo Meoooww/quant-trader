@@ -4,22 +4,19 @@ import os
 import random
 import re
 import time
-import tomllib
+from quant_trader.settings import API_CONFIG, section
 from concurrent.futures import ThreadPoolExecutor
 from decimal import ROUND_CEILING
 
 import requests
-from vnpy.event import Event
 from vnpy_okx.okx_gateway import DEMO_REST_HOST, RestApi
 from vnpy_rest import Request
 
 from quant_trader.strategies.btc_basis import DAY, dec, number, positive
-from quant_trader.notifications.config import ROOT
 from quant_trader.monitoring.runtime_log import get_logger
 
 SPOT_IDS = ("BTC-USDC", "BTC-USD")
 DATE_CONTRACT = re.compile(r"BTC-USD_UM-\d{6}\Z")
-EVENT_BASIS = "quantTraderBasisRecorded"
 REQUEST_TIMEOUT = 8
 
 
@@ -37,18 +34,13 @@ class DemoGateway:
     gateway_name = "OKX_DEMO"
 
     def __init__(self, engine):
-        self.engine = engine
         self.spot_mode = "cash"
         self.signer = RestApi(self)
         self.signer.simulated = True
         self.signer.key = os.getenv("OKX_DEMO_KEY", "")
         self.signer.secret = os.getenv("OKX_DEMO_SECRET", "").encode()
         self.signer.passphrase = os.getenv("OKX_DEMO_PASSPHRASE", "")
-        path = ROOT / "configs/local/okx-demo.toml"
-        keys = {}
-        if path.exists():
-            with path.open("rb") as source:
-                keys = tomllib.load(source)
+        keys = section("okx.demo", API_CONFIG)
         retries = keys.get("network", {}).get("account_config_retries", 3)
         if type(retries) is not int or not 0 <= retries <= 3:
             raise ValueError("[network] account_config_retries 需为 0 至 3 的整数")
@@ -191,6 +183,3 @@ class DemoGateway:
         if result["sCode"] != "0":
             raise DemoError(result["sCode"],result["sMsg"])
         return result
-
-    def announce(self, trade):
-        self.engine.put(Event(EVENT_BASIS, trade))

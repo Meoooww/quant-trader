@@ -1,4 +1,5 @@
-import fcntl
+from quant_trader.storage import acquire_lock
+from dataclasses import replace
 import sys
 import threading
 import time
@@ -12,10 +13,11 @@ class WorkerAlreadyRunning(RuntimeError):
 
 
 class NotificationService:
-    def __init__(self, store, channels, max_attempts=5):
+    def __init__(self, store, channels, max_attempts=5, *, retention=None):
         self.store = store
         self.channels = channels
         self.max_attempts = max_attempts
+        self.retention = dict(retention or {})
         self.logger = get_logger()
         self.stop_event = threading.Event()
         self.threads = []
@@ -40,16 +42,10 @@ class NotificationService:
     def start(self):
         if self.lock_file is not None:
             return
-        lock_file = self.store.path.with_suffix(".lock").open("a")
         try:
-            fcntl.flock(lock_file, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            self.lock_file = acquire_lock(self.store.path.with_suffix(".lock"))
         except BlockingIOError:
-            lock_file.close()
             raise WorkerAlreadyRunning("Another notification worker owns this database") from None
-        except OSError:
-            lock_file.close()
-            raise
-        self.lock_file = lock_file
         self.stop_event.clear()
         try:
             self.store.cleanup(time.time() - 14 * 86400)
@@ -72,7 +68,10 @@ class NotificationService:
         self.logger.info("NOTIFICATION_ATTEMPT #%s channel=%s attempt=%s",
                          notification.short_id, channel, attempts)
         try:
-            receipt = self.channels[channel].send(notification)
+            retention = (notification.retention_seconds if notification.retention_seconds is not None
+                         else self.retention.get(notification.category))
+            outbound = replace(notification, retention_seconds=retention or None)
+            receipt = self.channels[channel].send(outbound)
         except DeliveryError as exc:
             delay = min(5 * 2 ** (attempts - 1), 60)
             finished_at = now if fixed_clock else time.time()

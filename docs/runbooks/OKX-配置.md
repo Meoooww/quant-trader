@@ -27,10 +27,10 @@
 
    ```bash
    cd /Users/a1-6/Documents/workplace/invest/quant-trader
-   open -t configs/local/okx-demo.toml
+   open -t configs/local/api.toml
    ```
 
-4. 按下表把值填入文件已有的三个字段，保留英文引号并保存。真实凭据只保存在本机，该目录已被 Git 忽略。
+4. 按下表把值填入文件已有的三个字段，保留英文引号并保存。真实凭据只保存在本机，该文件已被 Git 忽略。
 
    | 配置字段 | 填写内容 |
    | --- | --- |
@@ -41,18 +41,19 @@
    文件格式示例：
 
    ```toml
+   [okx.demo]
    key = "你的模拟盘 API Key"
    secret = "你的模拟盘 Secret Key"
    passphrase = "创建这把密钥时设置的口令"
 
-   [original]
+   [okx.demo.original]
    key = "原 API Key"
    secret = "原 Secret Key"
    passphrase = "原密钥的口令"
    ```
 
-   模拟盘命令从文件读取凭据时使用顶部的三个字段。更新模拟密钥时编辑 `[original]` 上方的值即可。
+   模拟盘命令从文件读取凭据时使用`[okx.demo]` 的三个字段。更新模拟密钥时编辑 `[okx.demo.original]` 上方的值即可。
 
-   本机文件的 `[network]` 表可设置 `account_config_retries = 3`，允许值为 0 至 3，缺省为 3。修改后在网关进程下次启动时生效。可参考[配置模板](../../configs/examples/okx-demo.toml)。
+   本机文件的 `[okx.demo.network]` 表可设置 `account_config_retries = 3`，允许值为 0 至 3，缺省为 3。修改后在网关进程下次启动时生效。可参考[配置模板](../../configs/examples/api.toml)。
 
    这个参数仅用于 `GET /api/v5/account/config`。遇到连接中断或超时时，网关在首次请求开始后的 8 秒内按递增间隔重新签名并发起重试。设为 3 时最多共请求 4 次。证书校验失败和交易所返回的错误直接上报。每次重试记入 `var/logs/runtime.log`，盯盘任务在查询最终失败时按原规则告警。下单回报未知时按原委托核对。

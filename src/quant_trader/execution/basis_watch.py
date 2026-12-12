@@ -1,34 +1,27 @@
 """Supervised, bounded OKX demo monitor; state survives restarts."""
 import argparse
-from dataclasses import replace
-import fcntl
+from quant_trader.storage import acquire_lock, write_json as save
 import json
 import os
-from pathlib import Path
 import signal
 import threading
 import time
 
-from vnpy.event import EventEngine
 
 from quant_trader.execution.okx_demo import ledger_for, load_benchmark, opening, prepare, reconcile
 from quant_trader.execution.watch_equity import snapshot
 from quant_trader.execution.basis_recovery import ESCALATION_MS
 from quant_trader.gateways.okx.basis_demo import DemoGateway, now_ms
 from quant_trader.monitoring.runtime_log import setup
+from quant_trader.monitoring.okx_dashboard import serve_until_stopped
 from quant_trader.monitoring.okx_page import render
+from quant_trader.monitoring.watch_memory import WatchMemory
 from quant_trader.runtime_paths import PATHS
-from quant_trader.notifications.config import build_service, load_settings
+from quant_trader.notifications.config import build_service
 from quant_trader.notifications.models import Notification
 
 DIRECTORY = PATHS.basis_watch
 STATUS = DIRECTORY / "status.json"
-
-
-def save(path, data):
-    tmp = path.with_suffix(".tmp")
-    tmp.write_text(json.dumps(data, ensure_ascii=False, indent=2, default=str))
-    tmp.replace(path)
 
 
 def pending_notifications(ledger, service):
@@ -84,8 +77,10 @@ class Watch:
             return ("unfunded" if "模拟账户可用" in reason else "scanning"), reason
         position = report["position"]
         checks = [e["data"] for e in report["events"] if e["kind"]=="reconcile" and "matches" in e["data"]]
-        if checks and checks[-1].get("fee_tail"):
-            return "holding_tail", f"已对冲 {checks[-1]['short_btc']} BTC，剩余现货尾差 {position['exposure_btc']} BTC"
+        if checks and checks[-1].get("residual_accepted"):
+            if not position["short_btc"]:
+                return "residual", f"本笔已结束，留存现货尾差 {position['exposure_btc']} BTC，可继续开仓"
+            return "holding_tail", f"持有配对仓位，尾差 {checks[-1]['residual_usd']} USD，低于配置限额"
         if position["pending"] or position["exposure_btc"] or (checks and (not checks[-1]["matches"] or checks[-1]["pending"])):
             risk = next((e["data"]["message"] for e in reversed(report["events"]) if e["kind"] == "risk"), "正在核对交易所敞口")
             return "attention", f"{risk} · {report['id']}"
@@ -104,13 +99,15 @@ def risk_alarm(ledger, uid, service, current):
         start = trade["start"]
         if last:
             check = json.loads(last["data"])
-            if check.get("verified_pair") or check.get("fee_tail"):
+            if check.get("verified_pair") or check.get("fee_tail") or check.get("residual_accepted"):
                 return
             # Start a new alarm interval if a previously balanced account diverges.
-            previous = db.execute("SELECT ts FROM events WHERE trade=? AND json_extract(data,'$.verified_pair')=1 ORDER BY seq DESC LIMIT 1", (trade["id"],)).fetchone()
+            previous = db.execute("""SELECT seq FROM events WHERE trade=? AND kind='reconcile'
+                AND (json_extract(data,'$.verified_pair')=1 OR json_extract(data,'$.fee_tail')=1
+                     OR json_extract(data,'$.residual_accepted')=1) ORDER BY seq DESC LIMIT 1""", (trade["id"],)).fetchone()
             if previous:
-                first = db.execute("SELECT min(ts) FROM events WHERE trade=? AND ts>? AND json_extract(data,'$.verified_pair')=0", (trade["id"],previous["ts"])).fetchone()
-                start = first[0] or current
+                first = db.execute("SELECT ts FROM events WHERE trade=? AND seq>? AND kind='reconcile' AND json_type(data,'$.matches') IS NOT NULL ORDER BY seq LIMIT 1", (trade["id"],previous["seq"])).fetchone()
+                start = first[0] if first else current
             detail = f"最近账户核对：现货变化 {check['spot_btc']} BTC，期货空头 {check['short_btc']} BTC"
         else:
             detail = "尚无此次开仓后的账户快照"
@@ -118,7 +115,8 @@ def risk_alarm(ledger, uid, service, current):
     if elapsed >= ESCALATION_MS:
         bucket = (elapsed - ESCALATION_MS) // 60000
         key = ["OKX-risk",trade["id"],start,bucket]
-        n = Notification.create(key, "模拟 BTC · 敞口未解除", f"{trade['id']} 已有 {elapsed//1000} 秒未确认配平或退出。{detail}", ttl=90, priority=1)
+        n = Notification.create(key, "模拟 BTC · 敞口未解除", f"{trade['id']} 已有 {elapsed//1000} 秒未确认配平或退出。{detail}",
+                                ttl=90, priority=1, category="alert")
         if not service.store.rows(n.event_id):
             service.publish(n)
 
@@ -144,16 +142,12 @@ def main():
     if not 15 <= args.interval <= 3600:
         parser.error("interval must be 15–3600 seconds")
     DIRECTORY.mkdir(parents=True,exist_ok=True)
-    lock = (DIRECTORY/"worker.lock").open("a")
     try:
-        fcntl.flock(lock,fcntl.LOCK_EX | fcntl.LOCK_NB)
+        lock = acquire_lock(DIRECTORY / "worker.lock")
     except BlockingIOError:
         return
     log = setup()
-    settings = load_settings()
-    if not settings:
-        raise ValueError("请先启用 Pushover")
-    service = build_service(replace(settings,database=PATHS.notices("basis-watch")))
+    service = build_service(PATHS.notices("basis-watch"))
     service.start()
     stop = threading.Event()
     for sig in (signal.SIGINT,signal.SIGTERM):
@@ -169,9 +163,13 @@ def main():
             state.pop("pause")
             save(STATUS,state)
         request.unlink()
-    watch = Watch(DemoGateway(EventEngine()),service,state,args.until*1000,args.contract)
+    watch = Watch(DemoGateway(None),service,state,args.until*1000,args.contract)
     alarm = threading.Thread(target=monitor_risk, args=(watch, stop, log), daemon=True)
+    dashboard = threading.Thread(target=serve_until_stopped, args=(stop, log), daemon=True)
+    dashboard.start()
     alarm.start()
+    memory = WatchMemory("basis-watch")
+    memory.record("start", state)
     try:
         while not stop.is_set():
             try:
@@ -185,6 +183,7 @@ def main():
                 log.warning("OKX_DEMO_WATCH %s", detail)
             state.update(mode=mode,detail=detail,pid=os.getpid(),heartbeat=int(time.time()))
             save(STATUS,state)
+            memory.record("sample", state)
             try:
                 render(DIRECTORY,state)
             except Exception:
@@ -200,6 +199,8 @@ def main():
             stop.wait(0.25 if active and mode in ("attention","error") else min(300,args.interval*2**min(state["errors"],3)))
     finally:
         stop.set()
+        memory.record("exit", state)
+        dashboard.join(timeout=2)
         alarm.join(timeout=3)
         service.close()
         lock.close()

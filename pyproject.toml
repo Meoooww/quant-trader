@@ -8,12 +8,13 @@ version = "0.1.0"
 description = "Personal trading application built on vn.py"
 readme = "README.md"
 requires-python = ">=3.12"
-dependencies = ["vnpy", "vnpy_futu", "vnpy_ctastrategy", "vnpy_sqlite", "futu-api", "pandas"]
+dependencies = ["vnpy", "futu-api"]
 
 [project.optional-dependencies]
 binance-spot = ["binance-sdk-spot==14.0.0"]
 okx-demo = ["vnpy_okx==2026.6.10", "requests>=2.32,<3"]
 notifications = ["requests>=2.32,<3"]
+ipo = ["requests>=2.32,<3"]
 
 [project.scripts]
 quant-trader = "quant_trader.cli:main"

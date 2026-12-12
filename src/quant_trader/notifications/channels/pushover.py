@@ -3,11 +3,14 @@ from ..models import DeliveryError
 
 
 class PushoverChannel:
-    def __init__(self, token, user, device, transport=None):
+    def __init__(self, token, user, device, transport=None, proxy=None):
         self.token = token
         self.user = user
         self.device = device
         self.transport = transport or requests.Session()
+        if proxy is not None:
+            self.transport.trust_env = False
+            self.transport.proxies.update({"http": proxy, "https": proxy} if proxy else {})
 
     def send(self, notification):
         payload = {
@@ -15,6 +18,11 @@ class PushoverChannel:
             "title": notification.title, "message": notification.body,
             "priority": notification.priority, "timestamp": int(notification.created_at),
         }
+        if notification.retention_seconds is not None:
+            # Pushover ignores ttl for emergency messages; never silently lose retention.
+            if notification.priority == 2:
+                raise DeliveryError("pushover_emergency_retention_unsupported")
+            payload["ttl"] = notification.retention_seconds
         try:
             response = self.transport.post("https://api.pushover.net/1/messages.json", data=payload,
                                            timeout=3, allow_redirects=False)

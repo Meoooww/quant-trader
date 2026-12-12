@@ -1,0 +1,40 @@
+# API 接入：券商按环境隔离，Pushover、行情密钥、OpenD 与代理统一配置。
+# 本机凭据不提交 Git；环境变量覆盖规则仍然有效。
+[binance]
+[binance.demo]
+api_key = ""
+api_secret = ""
+
+[binance.live]
+api_key = ""
+api_secret = ""
+
+[okx]
+[okx.demo]
+key = ""
+secret = ""
+passphrase = ""
+
+[okx.demo.network]
+account_config_retries = 3
+
+[providers]
+[providers.fred]
+api_key = ""
+
+[providers.metals]
+api_key = ""
+
+[providers.cibo]
+proxy = "http://127.0.0.1:7890"
+
+[pushover]
+enabled = true
+proxy = "http://127.0.0.1:7890" # 显式代理；空字符串为直连，省略则沿用环境变量。
+token = "REPLACE_WITH_APPLICATION_TOKEN"
+user = "REPLACE_WITH_USER_KEY"
+device = "REPLACE_WITH_IPHONE_DEVICE_NAME"
+
+[opend]
+host = "127.0.0.1"
+port = 11111

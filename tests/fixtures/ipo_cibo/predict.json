@@ -1,0 +1,25 @@
+{
+  "ok": true,
+  "data": {
+    "stock_code": "06800",
+    "stock_name": "晶存科技",
+    "lot_size": 50,
+    "price": 230.0,
+    "hk_public_shares": 464000,
+    "oversub_med": 220,
+    "oversub_point": 220.0,
+    "margin_dynamics": {
+      "realtime_multiple": 6.48,
+      "forecast_final_multiple": 9.4,
+      "observed_at": "2026-12-11 14:05",
+      "broker_count": 12,
+      "series": [
+        {
+          "observed_at": "2026-12-11T14:05:38+08:00",
+          "realtime_multiple": 6.48,
+          "realtime_funds_hkd": 692270000.0
+        }
+      ]
+    }
+  }
+}

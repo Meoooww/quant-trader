@@ -1,16 +1,13 @@
 """User-maintained daily lists; no instrument classification or selection."""
 from dataclasses import dataclass
 from datetime import time
-from pathlib import Path
 import re
-import tomllib
+from quant_trader.settings import DIGEST_CONFIG, section as config_section, table, boolean, integer, string_list
 from zoneinfo import ZoneInfo
 
-from quant_trader.runtime_paths import ROOT
 from quant_trader.data.ipo_calendar import SOURCES
 
-DEFAULT_CONFIG = ROOT / "configs/local/daily-digest.toml"
-CATEGORIES = ("ipo", "crypto", "indices", "stocks")
+CATEGORIES = ("ipo", "crypto", "gold", "indices", "stocks", "usd", "treasury")
 
 
 @dataclass(frozen=True)
@@ -22,6 +19,7 @@ class Item:
     provider: str = ""
     currency: str = ""
     event: str = ""
+    decimal_places: int = 0
 
 
 @dataclass(frozen=True)
@@ -53,15 +51,10 @@ def _text(row, key):
     return value.strip()
 
 
-def load_digest(path=DEFAULT_CONFIG):
-    with Path(path).open("rb") as source:
-        raw = tomllib.load(source)
-    unknown = set(raw) - {"enabled", "send_time", "timezone", "ipo_calendar", *CATEGORIES}
-    if unknown:
-        raise ValueError(f"未知配置字段：{', '.join(sorted(unknown))}")
-    enabled = raw.get("enabled", False)
-    if type(enabled) is not bool:
-        raise ValueError("enabled 必须是布尔值")
+def load_digest(path=DIGEST_CONFIG):
+    raw = config_section("", path, required=True)
+    table(raw, {"enabled", "send_time", "timezone", "ipo_calendar", "mac_notes", *CATEGORIES}, "daily_digest")
+    enabled = boolean(raw.get("enabled", False), "enabled")
     clock = _text(raw, "send_time")
     if not re.fullmatch(r"\d{2}:\d{2}", clock):
         raise ValueError("send_time 必须使用 HH:MM 格式")
@@ -73,47 +66,54 @@ def load_digest(path=DEFAULT_CONFIG):
         if not isinstance(rows, list):
             raise ValueError(f"{category} 必须是列表")
         for row in rows:
-            allowed = {"name", "focus", "event"} if category == "ipo" else {
-                "name", "focus", "symbol", "provider", "currency"}
-            if not isinstance(row, dict) or set(row) - allowed:
-                raise ValueError(f"{category} 含未知字段或无效条目")
-            focus = row.get("focus", False)
-            if type(focus) is not bool:
-                raise ValueError("focus 必须是布尔值")
+            if category == "ipo":
+                allowed = {"name", "focus", "event"}
+            elif category in {"gold", "usd", "treasury"}:
+                allowed = {"name", "focus", "provider", "decimal_places"}
+            else:
+                allowed = {"name", "focus", "symbol", "provider", "currency", "decimal_places"}
+            table(row, allowed, category)
+            focus = boolean(row.get("focus", False), "focus")
             name = _text(row, "name")
             if category == "ipo":
                 items.append(Item(category, name, focus, event=_text(row, "event")))
                 continue
+            decimal_places = integer(row.get("decimal_places", 0), category + ".decimal_places", 0, 18)
             provider = _text(row, "provider")
-            symbol = _text(row, "symbol")
-            if provider not in {"yahoo", "okx"}:
-                raise ValueError("provider 仅支持 yahoo 或 okx")
+            fixed = {"gold": ("gold", "CNY/g", {"metalsdev"}),
+                     "usd": ("USD/CNY", "CNY", {"metalsdev"}),
+                     "treasury": ("DGS2" if provider == "fred" else "2 Yr", "%", {"treasury", "fred"})}
+            if category in fixed:
+                symbol, currency, providers = fixed[category]
+            else:
+                symbol = _text(row, "symbol")
+                currency = "" if category == "indices" else _text(row, "currency")
+                providers = {"yahoo", "okx", "opend", "fred"}
+            if provider not in providers:
+                raise ValueError(f"{category}.provider 只支持 {'、'.join(sorted(providers))}")
+            if provider == "fred" and not (category == "treasury" or (category == "indices" and symbol == "NASDAQCOM")):
+                raise ValueError("fred 仅支持纳指 NASDAQCOM 和 treasury 两年期收益率")
+            if provider == "opend":
+                if category not in {"stocks", "indices"} or not re.fullmatch(r"(?:US|HK|SH|SZ)\.[A-Za-z0-9._-]+", symbol):
+                    raise ValueError("opend 仅支持 stocks/indices 的市场前缀代码，如 US.NVDA、HK.00700")
+                expected = {"US": "USD", "HK": "HKD", "SH": "CNY", "SZ": "CNY"}[symbol.split(".")[0]]
+                if category != "indices" and currency != expected:
+                    raise ValueError("currency 必须与 OpenD 证券市场一致")
             if provider == "okx" and (category != "crypto" or not re.fullmatch(r"[A-Z0-9]+-[A-Z0-9]+", symbol)):
                 raise ValueError("okx 仅支持 crypto 中的现货代码，如 BTC-USDT")
-            currency = "" if category == "indices" else _text(row, "currency")
             if provider == "okx" and currency != symbol.rsplit("-", 1)[1]:
                 raise ValueError("currency 必须与 OKX 交易对的计价币种一致")
-            items.append(Item(category, name, focus, symbol, provider, currency))
+            items.append(Item(category, name, focus, symbol, provider, currency,
+                              decimal_places=decimal_places))
     calendar = None
     if "ipo_calendar" in raw:
         section = raw["ipo_calendar"]
         fields = {"markets", "days_back", "days_ahead", "max_per_market", "focus"}
-        if not isinstance(section, dict) or set(section) - fields:
-            raise ValueError("ipo_calendar 含未知配置字段")
-        markets = section.get("markets", ["HK", "CN", "US"])
-        if not isinstance(markets, list) or any(not isinstance(m, str) or m not in SOURCES for m in markets):
-            raise ValueError("ipo_calendar.markets 只支持 HK、CN、US")
-        if len(markets) != len(set(markets)):
-            raise ValueError("ipo_calendar.markets 不能重复")
+        table(section, fields, "ipo_calendar")
+        markets = string_list(section.get("markets", ["HK", "CN", "US"]), "ipo_calendar.markets", choices=SOURCES, unique=True)
         bounds = {"days_back": (7, 0, 31), "days_ahead": (14, 0, 31), "max_per_market": (2, 1, 20)}
-        values = {}
-        for field, (default, low, high) in bounds.items():
-            value = section.get(field, default)
-            if type(value) is not int or not low <= value <= high:
-                raise ValueError(f"ipo_calendar.{field} 必须介于 {low}–{high}")
-            values[field] = value
-        focus = section.get("focus", [])
-        if not isinstance(focus, list) or any(not isinstance(s, str) or not re.fullmatch(r"(?:HK|CN|US):[A-Za-z0-9.^-]+", s) for s in focus):
-            raise ValueError("ipo_calendar.focus 必须是 HK:代码、CN:代码或 US:代码的列表")
-        calendar = IpoCalendarSettings(tuple(markets), **values, focus=tuple(focus))
+        values = {key: integer(section.get(key, default), "ipo_calendar." + key, low, high)
+                  for key, (default, low, high) in bounds.items()}
+        focus = string_list(section.get("focus", []), "ipo_calendar.focus", pattern=r"(?:HK|CN|US):[A-Za-z0-9.^-]+")
+        calendar = IpoCalendarSettings(markets, **values, focus=focus)
     return DigestSettings(enabled, send_time, timezone, tuple(items), calendar)

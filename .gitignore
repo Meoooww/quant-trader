@@ -162,6 +162,7 @@ cython_debug/
 
 
 /configs/local/
+/setting.toml
 *.p8
 *.p12
 **/xcuserdata/

@@ -9,6 +9,9 @@ class OKXSpot:
         self.symbol = asset + "-USDT"
         self.g = DemoGateway(None)
 
+    def account_id(self):
+        return str(self.g.api("account/config")[0]["uid"])
+
     def balances(self):
         rows = self.g.api("account/balance", {"ccy": self.asset+",USDT"})[0]["details"]
         return {r["ccy"]: min(dec(r["cashBal"]), dec(r["availBal"] or 0)) for r in rows}
@@ -39,8 +42,30 @@ class OKXSpot:
         row = self.g.api("trade/order", {"instId":self.symbol, "clOrdId":cid})[0]
         if row["clOrdId"] != cid or row["instId"] != self.symbol or row["side"] != side:
             raise ValueError("OKX 回报身份不匹配")
-        fills = self.g.api("trade/fills", {"instId":self.symbol, "ordId":row["ordId"]}) if include_fills else []
         return dict(order=row["ordId"], state=row["state"], qty=dec(row["accFillSz"]),
+                    quote=dec(row["avgPx"] or 0)*dec(row["accFillSz"]),
+                    fee=-dec(row["fee"]) if row.get("fee") not in (None, "") else None,
+                    fee_ccy=row.get("feeCcy"),
                     terminal=row["state"] in ("filled","canceled","mmp_canceled"),
-                    fills=[(f["tradeId"], dec(f["fillSz"]), dec(f["fillPx"])*dec(f["fillSz"]),
-                            f["feeCcy"], -dec(f["fee"])) for f in fills])
+                    fills=self.fills(side, row["ordId"]) if include_fills else [])
+
+    def fills(self, side, order_id):
+        rows = []
+        after = None
+        while True:
+            params = {"instType":"SPOT", "instId":self.symbol, "ordId":order_id, "limit":"100"}
+            if after:
+                params["after"] = after
+            page = self.g.api("trade/fills-history", params)
+            if any(str(f["ordId"]) != str(order_id) or f["instId"] != self.symbol
+                   or f["side"] != side for f in page):
+                raise ValueError("OKX 成交明细身份不匹配")
+            rows.extend(page)
+            if len(page) < 100:
+                break
+            cursor = page[-1]["billId"]
+            if cursor == after:
+                raise ValueError("OKX 成交明细分页未前进")
+            after = cursor
+        return [(f["tradeId"], dec(f["fillSz"]), dec(f["fillPx"])*dec(f["fillSz"]),
+                 f["feeCcy"], -dec(f["fee"])) for f in rows]

@@ -1,11 +1,7 @@
 """OKX USD trading-account equity history for a single monitoring run."""
 import json
-import sqlite3
 from datetime import datetime
 
-from quant_trader.execution.okx_demo import ledger_for
-from quant_trader.gateways.okx.basis_demo import DemoGateway
-from quant_trader.runtime_paths import PATHS
 from quant_trader.strategies.btc_basis import dec
 
 
@@ -27,12 +23,3 @@ def snapshot(gateway, ledger, run_end):
     return dict(asof=datetime.fromtimestamp(ts/1000).astimezone().isoformat(timespec="seconds"),
                 usd=str(total), initial_usd=first["usd"], initial_ts=first["ts"],delta=str(total-dec(first["usd"])),
                 coins=coins,strategy_fills=counts)
-
-
-if __name__=="__main__":
-    gateway = DemoGateway(None)
-    state = json.loads((PATHS.basis_watch/"status.json").read_text())
-    uid = gateway.api("account/config")[0]["uid"]
-    if uid != state["uid"]:
-        raise ValueError("当前模拟账户与盯盘账户不一致")
-    print(json.dumps(snapshot(gateway,ledger_for(uid),state["until"]),ensure_ascii=False,indent=2))

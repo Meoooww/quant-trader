@@ -10,6 +10,9 @@ class BinanceSpot:
         self.symbol = asset + "USDT"
         self.api = client("demo")
 
+    def account_id(self):
+        return str(payload(self.api.get_account())["uid"])
+
     def balances(self, account=None):
         account = account or payload(self.api.get_account())
         return {r["asset"]:dec(r["free"]) for r in account["balances"] if r["asset"] in (self.asset,"USDT")}
@@ -40,8 +43,15 @@ class BinanceSpot:
         row = payload(self.api.get_order(symbol=self.symbol, orig_client_order_id=cid))
         if row["clientOrderId"] != cid or row["symbol"] != self.symbol or row["side"] != side.upper():
             raise ValueError("币安回报身份不匹配")
-        fills = payload(self.api.my_trades(symbol=self.symbol, order_id=row["orderId"])) if include_fills else []
         return dict(order=row["orderId"], state=row["status"], qty=dec(row["executedQty"]),
+                    quote=dec(row["cummulativeQuoteQty"]),
                     terminal=row["status"] in ("FILLED","EXPIRED","CANCELED","REJECTED","EXPIRED_IN_MATCH"),
-                    fills=[(f["id"], dec(f["qty"]), dec(f["quoteQty"]), f["commissionAsset"],
-                            dec(f["commission"])) for f in fills])
+                    fills=self.fills(side, row["orderId"]) if include_fills else [])
+
+    def fills(self, side, order_id):
+        rows = payload(self.api.my_trades(symbol=self.symbol, order_id=order_id, limit=1000))
+        if any(str(f["orderId"]) != str(order_id) or f["symbol"] != self.symbol
+               or f["isBuyer"] != (side == "buy") for f in rows):
+            raise ValueError("币安成交明细身份不匹配")
+        return [(f["id"], dec(f["qty"]), dec(f["quoteQty"]), f["commissionAsset"],
+                 dec(f["commission"])) for f in rows]

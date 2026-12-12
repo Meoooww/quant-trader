@@ -1,19 +1,22 @@
 """Autonomous demo spot watcher. All exchange writes use the existing paired executor."""
 from argparse import Namespace
-from contextlib import contextmanager
+from quant_trader.storage import database as connect_database
+from quant_trader.storage import locked
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
-import fcntl
 import json
 import signal
-import sqlite3
 from threading import Event
 import time
 
 from quant_trader.execution import cross_spot as spot
+from quant_trader.execution.cross_accounting import backfill
+from quant_trader.execution.cross_recovery import safe_error, blocked
 from quant_trader.notifications.cross_spot import CrossNotifications
 from quant_trader.monitoring import scan_history
 from quant_trader.strategies.btc_basis import dec
 
+from quant_trader.monitoring.watch_memory import WatchMemory
 from quant_trader.runtime_paths import PATHS
 
 WATCH = PATHS.cross_watch
@@ -25,13 +28,6 @@ REBALANCE = dec("0")
 
 def now():
     return datetime.now(timezone.utc).isoformat(timespec="seconds")
-
-
-@contextmanager
-def locked(path):
-    with path.open("a") as handle:
-        fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        yield
 
 
 def pending():
@@ -48,16 +44,20 @@ def btc_scan():
         if previous:
             tid = previous["id"]
             try:
-                result = spot.dispatch(Namespace(action="sync", id=tid))
-                if (result["state"] == "attention" and result["attempted"] == ["buy"]
-                        and result["mode"] == "open" and result.get("source") == "watch"
-                        and result["balances_match"] and spot.confirmed(result["orders"]["buy"])
-                        and dec(result["orders"]["buy"]["qty"]) == dec(result["plan"]["qty"])):
-                    result = spot.dispatch(Namespace(action="hedge", id=tid, reprice_drill=False))
+                automatic = previous.get("mode") == "open" and previous.get("source") == "watch"
+                result = spot.dispatch(Namespace(action="recover" if automatic else "sync",
+                                                 id=tid, automatic=automatic))
                 return {"action":"reconcile", "id":tid, "state":result["state"],
-                        "gross_unhedged":result.get("gross_unhedged")}
+                        "gross_unhedged":result.get("gross_unhedged"),
+                        "reason":result.get("recovery_block"),
+                        "error":result.get("recovery_block")}
             except Exception as exc:
-                return {"action":"reconcile", "id":tid, "state":"attention", "error":error_text(exc)}
+                path = spot.DIRECTORY / (tid+".json")
+                current = json.loads(path.read_text())
+                error = error_text(exc)
+                blocked(current, path, "reconcile_error_"+safe_error(exc).replace(" ", "_"),
+                        "订单核对失败："+error+"；结果未知时不重复提交")
+                return {"action":"reconcile", "id":tid, "state":"attention", "error":current["recovery_block"]}
         result = spot.dispatch(Namespace(action="open", asset="BTC", qty=BTC_QTY,
                                          rebalance_usdt=REBALANCE, source="watch"))
         if "id" in result:
@@ -108,7 +108,7 @@ def error_text(exc):
     # Network errors can include signed URLs. Expose only locally defined gate messages.
     if type(exc) is ValueError and str(exc).startswith(("盘口", "先核对交易", "委托或回报需核对", "原卖出限价")):
         return str(exc)
-    return type(exc).__name__
+    return safe_error(exc)
 
 
 def run():
@@ -119,12 +119,22 @@ def run():
         signal.signal(sig, lambda *_:stop.set())
     spot.DIRECTORY.mkdir(parents=True,exist_ok=True)
     PATHS.paper_wallet.parent.mkdir(parents=True,exist_ok=True)
-    with locked(WATCH / "lock"), sqlite3.connect(PATHS.paper_wallet) as db:
+    with locked(WATCH / "lock"), connect_database(PATHS.paper_wallet) as db, ThreadPoolExecutor(max_workers=1) as accounting:
         state = json.loads(status.read_text()) if status.exists() else {"cycles":0}
         state.update(started=now(),mode="running",interval_seconds=INTERVAL)
+        memory = WatchMemory("cross-watch")
+        memory.record("start", state)
         notifications = None
+        accounting_job = None
         while not stop.is_set():
             start = time.monotonic()
+            if accounting_job is None or accounting_job.done():
+                if accounting_job is not None:
+                    try:
+                        state["accounting"] = accounting_job.result()
+                    except Exception as exc:
+                        state["accounting"] = {"error":error_text(exc)}
+                accounting_job = accounting.submit(backfill)
             for name, scan in (("BTC",btc_scan),("PAXG",lambda:paper_trade(db,spot.public_paper("PAXG",PAXG_QTY,REBALANCE)))):
                 try:
                     state[name] = {**scan(),"at":now()}
@@ -145,8 +155,10 @@ def run():
             except Exception as exc:
                 state["notifications"] = error_text(exc)
             spot.write(status,state)
+            memory.record("sample", state)
             stop.wait(max(1, INTERVAL-(time.monotonic()-start)))
         state.update(mode="stopped",heartbeat=now())
+        memory.record("exit", state)
         spot.write(status,state)
         if notifications is not None:
             notifications.service.close()

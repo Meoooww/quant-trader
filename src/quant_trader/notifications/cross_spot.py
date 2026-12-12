@@ -1,11 +1,9 @@
 """Publish cross-venue journal events to the same Pushover channel as the basis watcher."""
-from dataclasses import replace
 from decimal import Decimal
 import json
-import sqlite3
 import time
 
-from .config import build_service, load_settings
+from .config import build_service
 from .models import Notification
 from quant_trader.runtime_paths import PATHS
 
@@ -17,25 +15,41 @@ def btc_notice(record, retro=False):
     plan = record["plan"]
     mode = "演练" if record["mode"] == "drill" else "模拟盘"
     title = f"BTC 跨平台{mode} · " + ("双腿成交" if state == "paired" else "待核对")
+    if state == "paired" and record.get("retained_spot"):
+        title = f"BTC 跨平台{mode} · 留现货结束"
     if retro:
         title = "历史补发 · " + title
     venue = {"okx":"OKX", "binance":"币安"}
     body = f'{venue[plan["buy"]]} 买 / {venue[plan["sell"]]} 卖，目标 {plan["qty"]} BTC'
     if state == "paired":
-        body += f'\n已配平，净损益 {Decimal(record["net_usdt_at_buy_price"]):+.6f} USDT'
+        net = record.get("net_usdt_at_buy_price")
+        label = "估算净损益" if record.get("pnl_estimated") else "净损益"
+        if record.get("retained_spot"):
+            body += f'\n本笔保留 {record["inventory_change"]} BTC，价值未超过阈值，允许继续交易'
+            label += "（含保留现货估值）"
+        else:
+            body += '\n已配平'
+        body += '，' + (f'{label} {Decimal(net):+.6f} USDT' if net is not None else '损益待核算')
+        if record.get("accounting_pending"):
+            body += '（成交明细待补）'
     else:
         body += "\n暂停新开仓，需核对订单及敞口"
-    return Notification.create(["cross-spot", record["id"], state],title,body+"\n交易 "+record["id"],
-                               priority=int(state == "attention"))
+        if record.get("recovery_block"):
+            body += "\n" + record["recovery_block"]
+        if record.get("attention_reason") == "residual_after_accounting":
+            body += f'\n实际手续费补齐后尾差超限：{record["residual_usdt"]} USDT'
+    identity = ["cross-spot", record["id"], state]
+    if state == "attention" and record.get("attention_reason"):
+        identity.append(record["attention_reason"])
+    return Notification.create(identity,title,body+"\n交易 "+record["id"],
+                               priority=int(state == "attention"),
+                               category="alert" if state == "attention" else "trade")
 
 
 class CrossNotifications:
     def __init__(self, directory):
-        settings = load_settings()
-        if not settings:
-            raise ValueError("Pushover 未启用")
         self.directory = directory
-        self.service = build_service(replace(settings,database=PATHS.notices("cross-watch")))
+        self.service = build_service(PATHS.notices("cross-watch"))
         self.service.start()
 
     def publish(self, notice):
@@ -52,13 +66,12 @@ class CrossNotifications:
                        (time.time(),))
         paper_id, activated = db.execute("SELECT paper_id, activated FROM notify_cursor").fetchone()
         for path in sorted(self.directory.glob("*.json")):
-            # Avoid rereading already settled journals every scan.
-            if db.execute("SELECT 1 FROM notified WHERE key=?", (path.stem+"/paired",)).fetchone():
-                continue
             record = json.loads(path.read_text())
             if record.get("asset") != "BTC" or record.get("mode") == "paper":
                 continue
             key = path.stem+"/"+record["state"]
+            if record["state"] == "attention" and record.get("attention_reason"):
+                key += "/"+record["attention_reason"]
             if db.execute("SELECT 1 FROM notified WHERE key=?", (key,)).fetchone():
                 continue
             notice = btc_notice(record,retro=path.stat().st_mtime < activated and record["state"] == "paired")
@@ -71,7 +84,8 @@ class CrossNotifications:
             trade = json.loads(raw)
             plan = next(p for p in trade["plans"] if p["buy"] == trade["buy"])
             body = f'{plan["buy"]} 买 / {plan["sell"]} 卖 {plan["qty"]} PAXG\n净损益 {Decimal(plan["net"]):+.6f} USDT'
-            notice = Notification.create(["cross-spot","PAXG-paper",row_id],"PAXG 跨平台 · 纸上成交",body)
+            notice = Notification.create(["cross-spot","PAXG-paper",row_id],"PAXG 跨平台 · 纸上成交",body,
+                                         category="trade")
             if not self.publish(notice):
                 break
             with db:
