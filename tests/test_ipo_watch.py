@@ -36,6 +36,35 @@ class Base(unittest.TestCase):
 
 
 class ModelTest(Base):
+    def test_automatic_peer_multiples_override_fixed_rules_and_expose_missing_data(self):
+        settings = replace(self.settings, valuation={"mode": "peer_median"},
+                           rules={"06800": {"pe_range": [999, 999], "ps_range": [999, 999]}})
+        self.market.peer_multiple.return_value = (D(10), {"valid_count": 8, "multiple_source": "同行同规模中位数"})
+        result = evaluate(self.candidate, self.p, self.pred, settings, self.market, NOW)
+        self.assertEqual(result["valuations"][0]["inputs"]["multiple_low"], D(10))
+        self.market.peer_multiple.assert_any_call("HK.06800", D(24564000000), "pe", industry=None)
+        text = render([result], valuation=settings.valuation)
+        self.assertIn("同规模中位数", text)
+        self.assertIn("PE = 10.00, PS = 10.00", text)
+        lines = text.splitlines()
+        self.assertTrue(lines[0].startswith("大票：HK-"))
+        self.assertTrue(lines[1].startswith("甲组平均中签概率："))
+        self.assertTrue(lines[2].startswith("一手净利润："))
+        self.assertEqual(lines[3], "PE = 10.00, PS = 10.00")
+        self.assertEqual(lines[-1], "(一手净利润，采用非A+H，PE,PS取同规模中位数)")
+        self.assertNotIn("预设", text)
+        second = {**result, "name": "第二家公司"}
+        combined = render([result, second], valuation=settings.valuation)
+        self.assertEqual(combined.count("PE = 10.00, PS = 10.00"), 2)
+        self.assertEqual(combined.count("(一手净利润，采用非A+H，PE,PS取同规模中位数)"), 1)
+        self.assertEqual(len(combined.split("\n\n")[1].splitlines()), 4)
+        self.market.peer_multiple.side_effect = ValueError("待补行业：富途未提供新股行业板块")
+        result = evaluate(self.candidate, self.p, self.pred, settings, self.market, NOW)
+        self.assertEqual(result["valuations"], [])
+        self.assertTrue(any("待补行业" in issue for issue in result["issues"]))
+        self.assertIn("PE = None, PS = None", render([result], valuation=settings.valuation))
+        self.assertIn("一手净利润：None", render([result], valuation=settings.valuation))
+
     def test_shared_valuation_applies_to_all_codes_and_overrides_stock_multiples(self):
         overrides = {"methods": ["ah"], "pe_range": [99, 100], "pe_peers": ["HK.00001"]}
         settings = replace(self.settings, valuation={"pe": D(12), "ps": D(1)},
@@ -89,7 +118,7 @@ class ModelTest(Base):
                 result = self.evaluate({"methods": ["pe"], "pe_range": [10, 12]})
                 self.assertIsNone(result["allocation"])
                 self.assertTrue(result["valuations"])
-                self.assertIn("甲组平均中签概率：待补数据", render([result]))
+                self.assertIn("甲组平均中签概率：None", render([result]))
 
     def test_mismatching_ipo_terms_do_not_use_forecast(self):
         self.pred["data"]["hk_public_shares"] = 1
@@ -158,6 +187,19 @@ class DeliveryTest(Base):
 
 
 class ConfigTest(Base):
+    def test_automatic_peer_config_validates_count_and_cap_range(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "setting.toml"
+            base = (ROOT / "configs/examples/setting.toml").read_text().split("[ipo.valuation]")[0]
+            prefix = base + '[ipo.valuation]\nmode = "peer_median"\n'
+            path.write_text(prefix)
+            self.assertEqual(load_ipo(path).valuation,
+                             {"mode": "peer_median", "peer_count": 10, "cap_ratio": D(2), "min_peers": 3})
+            for invalid in ('peer_count = 2', 'cap_ratio = 1', 'min_peers = 11', 'pe = 12', 'peer_count = true'):
+                path.write_text(prefix + invalid + '\n')
+                with self.subTest(invalid=invalid), self.assertRaises(ValueError):
+                    load_ipo(path)
+
     def test_shared_valuation_reload_and_invalid_values(self):
         with tempfile.TemporaryDirectory() as folder:
             path = Path(folder) / "setting.toml"

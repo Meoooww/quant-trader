@@ -55,9 +55,18 @@ def load_ipo(path=DEFAULT_CONFIG):
     table(raw, allowed, "ipo")
     valuation = raw.get("valuation", {})
     if "valuation" in raw:
-        if not isinstance(valuation, dict) or set(valuation) != {"pe", "ps"}:
+        if isinstance(valuation, dict) and valuation.get("mode") == "peer_median":
+            table(valuation, {"mode", "peer_count", "cap_ratio", "min_peers"}, "ipo.valuation")
+            count = integer(valuation.get("peer_count", 10), "peer_count", 3, 50)
+            ratio = positive(valuation.get("cap_ratio", 2), "cap_ratio")
+            if ratio <= 1:
+                raise ValueError("cap_ratio 必须大于 1")
+            minimum = integer(valuation.get("min_peers", 3), "min_peers", 3, count)
+            valuation = {"mode": "peer_median", "peer_count": count, "cap_ratio": ratio, "min_peers": minimum}
+        elif not isinstance(valuation, dict) or set(valuation) != {"pe", "ps"}:
             raise ValueError("统一估值配置必须且只能包含 pe、ps")
-        valuation = {key: positive(value, key) for key, value in valuation.items()}
+        else:
+            valuation = {key: positive(value, key) for key, value in valuation.items()}
     fields = {
         "account": {"currency", "capital_hkd"},
         "fees": {"cash_subscription_hkd", "financing_subscription_hkd"},

@@ -30,6 +30,8 @@ curl -sS --max-time 5 -o /dev/null -w '%{http_code}\n' https://api.pushover.net/
 ### 配置写入
 
 通道凭据放在 `configs/local/api.toml`；总开关和类别保留期分别是 `configs/local/setting.toml` 中的 `[notifications].enabled` 与 `[notifications.retention_seconds]`。
+
+`[pushover]` 可设置 `proxy = "http://127.0.0.1:7890"`，让终端和后台推送使用同一显式代理；不继承当前进程的代理环境变量。空字符串表示直连，省略则沿用环境变量。修改后重启相关推送进程。`pending error=network_error` 表示尚未成功，先检查代理与网络；不能把 `queued` 当作服务已接受。
 三期每日信息通知见[每日通知手册](每日通知.md)：自动抓取三地 IPO、配置其他名单、预览行情、定时推送及查看独立看板板块；重点由用户指定，不做投资判断。
 
 在 Mac 终端执行下面的命令，打开本地配置文件。找到 `[pushover]` 小节，把三个字段引号里的占位符替换为自己的值并保存。

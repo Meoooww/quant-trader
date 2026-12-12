@@ -25,8 +25,14 @@ def wait_delivery(service, notice, seconds):
         time.sleep(0.2)
     for row in rows:
         print(f"{row['status']} error={row['error'] or '-'}")
-    print("accepted 表示推送服务接受，设备提醒需另行核对。")
-    return 0 if rows and all(r["status"] == "accepted" for r in rows) else 1
+    accepted = bool(rows) and all(r["status"] == "accepted" for r in rows)
+    if accepted:
+        print("推送服务已接受，设备提醒需另行核对。")
+    elif any(r["status"] == "pending" for r in rows):
+        print("消息仍在队列中，尚未确认发送成功；后台运行时会继续按重试策略处理。")
+    else:
+        print("发送未成功，请查看上面的投递状态及错误。")
+    return 0 if accepted else 1
 
 def run_job(name, args, load, perform, interval):
     """perform(settings, service, args) returns an exit code or (state, notice)."""

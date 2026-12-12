@@ -52,8 +52,12 @@ quote_max_age_hours = 120
 poll_seconds = 300
 
 [ipo.valuation]
-pe = 12.0
-ps = 1.0
+mode = "peer_median"
+peer_count = 10
+cap_ratio = 2.0
+min_peers = 3
+# 未上市新股先尝试 Cibo 行业精确匹配；仍缺失时记录原因并显示 None，不回退固定值。
+# 若主动采用固定假设，可用 pe、ps 两项替换以上四项，不能混合配置。
 
 # 分配本金首次记录后固定；后续变动须先登记资金流，不自动重置权益历史。
 # [capital.cross_btc]

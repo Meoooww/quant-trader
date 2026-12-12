@@ -48,7 +48,7 @@
 
 每日通知的原文和投递状态存于 `services/notifications/daily-digest/notifications.sqlite3`，独立后台启动清单存于 `services/daily-digest/main/`；看板只读原文。港美 IPO 通过 OpenD 查询近期名单，内地 IPO 暂由东方财富日历采集（保留北交所覆盖）；股票可用 OpenD 快照，FRED 指数/美债 API 需独立密钥，其他名单、市场范围和重点标记由用户在 `configs/local/daily-digest.toml` 维护；仅按日程展示，不实现投资分类、评级或申购判断。
 
-独立 IPO 盯盘由 `data/cibo.py` 采集港股发行与孖展数据，`data/ipo_valuation.py` 补充用户选定同行行情及汇率，`strategies/ipo_hk.py` 按喵喵规则评估，`notifications/ipo_watch.py` 负责日程、记录与推送。主配置为 `configs/local/setting.toml` 的 `[ipo]`，统一 PE/PS 内联在 `[ipo.valuation]`；所有港股共用倍数，财报和发行数据仍逐股读取，不创建 Cibo 密钥配置。评估与原始资料在 `services/ipo-watch/main/evaluations.sqlite3`，原始响应保留 7 天，定时/手动发送评估摘要长期保留；通知队列在 `services/notifications/ipo-watch/`。均由 `runtime_paths.py` 定位。美股和 A 股复用日历采集入口，未提供本市场规则时记录待导入，不套用港股规则。启动见 [港股 IPO 手册](docs/runbooks/港股IPO.md)。
+独立 IPO 盯盘由 `data/cibo.py` 采集港股发行与孖展数据，`data/ipo_valuation.py` 从富途取得行业、成分股、行情及估值并补充汇率，`strategies/ipo_peers.py` 按市值比例差距筛选同行、分别计算有效 PE/PS 中位数，`strategies/ipo_hk.py` 按喵喵规则评估，`notifications/ipo_watch.py` 负责日程、记录与推送。主配置为 `configs/local/setting.toml` 的 `[ipo]`，同行规则内联在 `[ipo.valuation]`；默认取同业、市值 0.5～2 倍范围内最近的最多 10 家，PE/PS 各至少 3 个有效样本，财报和发行数据逐股读取；个股行业缺失时以 Cibo 行业名称精确匹配富途目录；行业或样本仍缺失时消息显示 `None`，不回退固定倍数（旧固定模式仅在显式配置时使用），不创建 Cibo 密钥配置。评估与原始资料在 `services/ipo-watch/main/evaluations.sqlite3`，原始响应保留 7 天，定时/手动发送评估摘要长期保留；通知队列在 `services/notifications/ipo-watch/`。均由 `runtime_paths.py` 定位。美股和 A 股复用日历采集入口，未提供本市场规则时记录待导入，不套用港股规则。启动见 [港股 IPO 手册](docs/runbooks/港股IPO.md)。
 
 看板共用 `monitoring/http.py` 与 `monitoring/html.py`，保留扫描、处置及成交明细；只读请求不启动采样器。
 

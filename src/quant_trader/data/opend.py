@@ -29,19 +29,19 @@ class OpenD:
             self.context = context
         return self.context
 
-    def _read(self, method, argument):
+    def query(self, method, *args, **kwargs):
         # The SDK otherwise retries connection forever in its constructor.
         # Async connection + finite query-connect timeout bounds an offline OpenD.
-        ret, data = getattr(self._connect(), method)(argument)
+        ret, data = getattr(self._connect(), method)(*args, **kwargs)
         if ret != 0:
             raise OpenDQueryError(f"{method}: {str(data)[:300]}")
-        return data.to_dict("records")
+        return data.to_dict("records") if hasattr(data, "to_dict") else data
 
     def ipos(self, market):
-        return self._read("get_ipo_list", market)
+        return self.query("get_ipo_list", market)
 
     def snapshot(self, code):
-        return self._read("get_market_snapshot", [code])
+        return self.query("get_market_snapshot", [code])
 
     def close(self):
         if self.context is not None:

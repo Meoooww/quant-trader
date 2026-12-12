@@ -96,25 +96,36 @@ def render(results, errors=(), *, valuation=None):
         end = source_date(result.get("schedule", {}).get("end"))
         deadline = f"{end:%m-%d}截止" if end else "截止日期待确认"
         allocation = result.get("allocation")
-        rate = f"{allocation['a_average_rate'] * 100:.3f}%" if allocation else "待补数据"
+        rate = f"{allocation['a_average_rate'] * 100:.3f}%" if allocation else "None"
         profits = []
         for value in result["valuations"]:
             modes = [f"{'现金' if key == 'cash' else '融资'} {money_range(amount)}" for key, amount in value["profits"].items()]
             if modes:
                 profits.append(value["method"].upper() + " " + "；".join(modes))
         if not profits:
-            profit = "待配置估值同行" if not result.get("rule", {}).get("methods") else "待补数据"
+            profit = "None"
             if result["plans"] and not any(result["plans"].values()):
                 profit = "预算不足以申请最小档位"
         else:
             profit = " / ".join(profits) + " 港元"
+        peer_line = ""
+        if result.get("rule", {}).get("valuation_mode") == "peer_median":
+            values = {v["method"]: v["inputs"] for v in result["valuations"]}
+            parts = []
+            for method in ("pe", "ps"):
+                value = values.get(method)
+                parts.append(f"{method.upper()} = {value['multiple_low']:.2f}"
+                             if value else f"{method.upper()} = None")
+            peer_line = "\n" + ", ".join(parts)
         blocks.append(f"{result['size']}：HK-{result['name']}（{deadline}）\n"
-                      f"甲组平均中签概率：{rate}\n一手净利润：{profit}")
+                      f"甲组平均中签概率：{rate}\n一手净利润：{profit}" + peer_line)
     if not blocks:
         blocks.append("暂无可评估的港股申购事项" if not errors else "港股IPO数据获取失败，待重试")
     if errors:
         blocks.append("数据异常：" + "；".join(errors))
-    if valuation:
+    if valuation and valuation.get("mode") == "peer_median":
+        blocks.append("(一手净利润，采用非A+H，PE,PS取同规模中位数)")
+    elif valuation:
         pe, ps = (format(Decimal(str(valuation[key])).normalize(), "f") for key in ("pe", "ps"))
         blocks.insert(0, f"PE = {pe}，PS = {ps}\n（一手净利润采用非A+H估值，PE、PS为预设值）")
     return "\n\n".join(blocks)

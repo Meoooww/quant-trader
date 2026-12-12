@@ -15,6 +15,14 @@ from quant_trader.storage import locked
 
 
 class SharedJobsTest(unittest.TestCase):
+    def test_pending_delivery_does_not_print_acceptance(self):
+        service = Mock(lock_file=object())
+        output = StringIO()
+        with patch.object(jobs.digest_delivery, "rows", return_value=[{"status": "pending", "error": "network_error"}]), redirect_stdout(output):
+            self.assertEqual(jobs.wait_delivery(service, Mock(), 0), 1)
+        self.assertIn("尚未确认发送成功", output.getvalue())
+        self.assertNotIn("accepted", output.getvalue())
+
     def setUp(self):
         self.stack = self.enterContext(ExitStack())
         self.paths = RuntimePaths(Path(self.enterContext(TemporaryDirectory())))

@@ -3,11 +3,14 @@ from ..models import DeliveryError
 
 
 class PushoverChannel:
-    def __init__(self, token, user, device, transport=None):
+    def __init__(self, token, user, device, transport=None, proxy=None):
         self.token = token
         self.user = user
         self.device = device
         self.transport = transport or requests.Session()
+        if proxy is not None:
+            self.transport.trust_env = False
+            self.transport.proxies.update({"http": proxy, "https": proxy} if proxy else {})
 
     def send(self, notification):
         payload = {

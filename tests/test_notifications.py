@@ -1,5 +1,7 @@
 from support import Case, notice_service
 from unittest.mock import Mock
+import requests
+from quant_trader.notifications.channels.pushover import PushoverChannel
 
 from quant_trader.notifications.models import DeliveryError, Notification
 from quant_trader.notifications.service import NotificationService
@@ -7,6 +9,13 @@ from quant_trader.notifications.store import Store
 
 
 class NotificationsTest(Case):
+    def test_pushover_explicit_proxy_overrides_environment(self):
+        session = requests.Session()
+        channel = PushoverChannel("token", "user", "device", transport=session, proxy="http://127.0.0.1:7890")
+        self.assertFalse(session.trust_env)
+        self.assertEqual(session.proxies, {"http": "http://127.0.0.1:7890", "https": "http://127.0.0.1:7890"})
+        channel.close()
+
     def setUp(self):
         super().setUp()
         self.path = self.root / "notifications.sqlite3"

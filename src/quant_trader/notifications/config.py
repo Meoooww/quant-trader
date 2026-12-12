@@ -1,5 +1,6 @@
 """Global channel configuration; each service explicitly owns its durable queue."""
 from pathlib import Path
+from urllib.parse import urlsplit
 from quant_trader.settings import DEFAULT_CONFIG, section, integer
 
 
@@ -16,6 +17,11 @@ def load_settings(path=DEFAULT_CONFIG):
         if not isinstance(value, str) or not value.strip() or value.startswith("REPLACE"):
             raise ValueError(f"请在 api.toml 中填写 pushover.{field}")
         credentials[field] = value.strip()
+    if "proxy" in channel:
+        proxy = channel["proxy"]
+        if not isinstance(proxy, str) or (proxy and (urlsplit(proxy).scheme not in {"http", "https"} or not urlsplit(proxy).hostname)):
+            raise ValueError("api.toml pushover.proxy 必须是 HTTP 代理地址或空字符串")
+        credentials["proxy"] = proxy
     return credentials
 
 

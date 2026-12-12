@@ -11,7 +11,7 @@ from quant_trader.data.cibo import source_date
 from .ipo_config import number, positive
 
 
-RULE_VERSION = "miaomiao-2"
+RULE_VERSION = "miaomiao-3"
 D = Decimal
 
 
@@ -105,7 +105,15 @@ def sale_prices(method, prospectus, rule, market, total_shares):
     amount = positive(financial.get(key), key)
     per_share = amount * fx / total_shares
     range_key = method + "_range"
-    if range_key in rule:
+    if rule.get("valuation_mode") == "peer_median":
+        detail = prospectus["details"]
+        cap = positive(detail.get("offer_price") or detail.get("price_upper"), "招股价") * total_shares
+        industry = detail.get("industry_zh") or detail.get("industry")
+        low, peers = market.peer_multiple("HK." + prospectus["stock_code"], cap, method, industry=industry)
+        high = low
+        evidence.update(peers)
+        evidence["financial_basis"] = "最新完整年度；同行倍数采用 TTM，非同期间估值"
+    elif range_key in rule:
         low, high = map(positive, rule[range_key])
         evidence["multiple_source"] = rule.get("multiple_source", "用户配置")
     elif method == "pe" and rule.get("pe_peers"):
@@ -124,10 +132,15 @@ def evaluate(candidate, prospectus, prediction, settings, market, now):
     if candidate.market == "HK" and settings.valuation:
         # All HK candidates use the same multiples, including newly discovered
         # ones. Per-stock financial/allocation inputs remain independent.
-        rule.update(pe_range=[settings.valuation["pe"]] * 2,
-                    ps_range=[settings.valuation["ps"]] * 2,
-                    methods=["pe", "ps"],
-                    multiple_source="全局统一假设")
+        if settings.valuation.get("mode") == "peer_median":
+            rule.update(methods=["pe", "ps"], valuation_mode="peer_median")
+            rule.pop("pe_range", None)
+            rule.pop("ps_range", None)
+        else:
+            rule.update(pe_range=[settings.valuation["pe"]] * 2,
+                        ps_range=[settings.valuation["ps"]] * 2,
+                        methods=["pe", "ps"],
+                        multiple_source="全局统一假设")
         rule.pop("pe_peers", None)
     result = {"market": candidate.market, "code": candidate.code, "name": candidate.name,
               "rule_version": RULE_VERSION, "status": "partial", "issues": [], "warnings": [],
