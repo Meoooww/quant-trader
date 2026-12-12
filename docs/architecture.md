@@ -27,7 +27,7 @@ Python 包采用源码可编辑安装。应用日志和后台进程的标准输�
 
 策略产生交易意图，风控负责放行或拦截，网关负责券商通信；通知服务订阅执行结果，不在策略内直接调用推送 API。实际引入风控时统一接入执行路径，避免不同策略漏检。
 
-通知业务方只提供消息类别。`notifications/config.py` 从 `setting.toml` 的 `[notifications.retention_seconds]` 加载类别保留秒数；统一服务发送时解析策略，Pushover 通道映射为逐条 `ttl`。未配置类别或值为 `0` 表示长期保留，新增类别不增加专用过期逻辑。手机保留时长与待发队列 `expires_at` 分开，本地日志、通知账本及交易账本沿用原有保留规则；配置与部署限制见[消息推送手册](runbooks/pushover-消息推送.md#按类别自动删除手机端消息)。
+通知业务方通常只提供消息类别。`notifications/config.py` 从 `setting.toml` 的 `[notifications.retention_seconds]` 加载类别保留秒数；统一服务发送时解析策略，Pushover 通道映射为逐条 `ttl`。未配置类别或值为 `0` 表示长期保留。消息若显式携带 `retention_seconds`，优先使用该值，`0` 同样表示长期保留；mac备忘录使用这一机制保存用户单独配置的过期时间，重启后保持入队时的值。手机保留时长与待发队列 `expires_at` 分开，本地日志、通知账本及交易账本沿用原有保留规则；配置与部署限制见[消息推送手册](runbooks/pushover-消息推送.md#按类别自动删除手机端消息)。
 
 模拟盘和实盘复用策略代码，通过配置选择账户和网关；运行数据按环境、账户、策略实例隔离。迁移已有状态时需单独核对账户、持仓与未完成订单。
 
@@ -40,6 +40,8 @@ Python 包采用源码可编辑安装。应用日志和后台进程的标准输�
 独立 IPO 评估通过 `cli.py` 的 `ipo-watch` 入口运行。`data/cibo.py` 保留 Cibo 原始响应，`data/ipo_valuation.py` 查询汇率、富途行业及成分股快照和分页估值；个股行业缺失时用 Cibo 招股行业名称精确匹配富途行业目录，无法唯一匹配不猜测；`strategies/ipo_peers.py` 先按市值比例距离筛选同规模同行，再分别取有效 PE、PS 中位数。`strategies/ipo_config.py` 从同一 `setting.toml` 的 `[ipo.valuation]` 读取规则：默认市值 0.5～2 倍、最多 10 家、每项至少 3 个有效样本。行业缺失或有效样本不足时消息显示 `None`，详细记录保留缺失原因，不扩大范围或回退固定值；显式固定模式仍可使用。全局模式优先于逐股倍数，财务、分配与汇率仍逐股处理。同行 TTM 与新股完整年度的口径差异、所选样本、行情时间及计算输入均留档，避免配置变化后无法复算。`strategies/ipo_hk.py` 用确定性公式计算平均获配率、估值及中一手净利润。财报明确区分归母与总利润、完整年度与中期、币种与单位，缺失输入只阻止受影响的结果。预测使用孖展模块的 `forecast_final_multiple`，不混用 Cibo 模型中位数。美股、A 股共享候选记录和评估入口，尚无规则时显示待导入。
 
 `notifications/ipo_watch.py` 管理独立日程、SQLite 评估记录和已有通知队列。先保存输入与评估，再按本地日期的稳定标识入队；中断后从通知队列判断是否已发布，不因重启或配置变化重复生成当天推送。传输超时沿用现有重试语义，不承诺设备端严格一次。原始响应保留 7 天，定时/手动发送的标准化计算输入、结果及假设长期保留；普通预览保留 7 天。完整历史响应不会混入实时计算。`scripts/ipo_watch.py` 仅安装和管理 LaunchAgent；本功能不访问交易账户或提交订单。操作见[港股 IPO 手册](runbooks/港股IPO.md)。
+
+mac备忘录通过 `cli.py` 的 `mac-notes` 入口运行；`data/mac_notes.py` 使用本机 Notes 的 AppleScript 只读接口，按唯一 ID 或标题及可选账户、文件夹定位，仅提取纯文本。`notifications/mac_notes.py` 独立读取 `daily-digest.toml` 的 `[mac_notes]`，每日生成标题为“mac备忘录”的通知，状态在 `services/mac-notes/main/`，独立队列在 `services/notifications/mac-notes/`。两个日程只共用配置文件，不共享开关、日期编号或消息正文；每日行情加载器允许此配置节但不校验其业务字段，防止备忘录配置错误影响行情通知。长文沿用原子分条入队；读取失败不占用日期编号，跨午夜结果丢弃。Mac 休眠后恢复只补当天，自动队列消息在 1 小时或午夜先到时过期。操作见[mac备忘录手册](runbooks/mac备忘录.md)。
 
 ## 运行数据目录：长期约定
 
@@ -105,4 +107,4 @@ var/
 
 通知服务通过 `build_service(database, config)` 显式指定自己的持久队列，配置仅提供共享通道凭据和保留策略；不依赖已退役的 NVDA 账户别名。跨平台执行与历史估值通过 `cross_orders.movements` 共用成交现金流运算，后者仍要求手续费币种有估值依据。
 
-每日/IPO 的 `--config` 选定业务文件，关联 API 使用同目录 `api.toml`，通知开关和保留期使用同目录 `setting.toml`。OpenD 的 `host`/`port` 放在 API 文件的 `[opend]`，Cibo 代理在 `[providers.cibo]`；历史评估不记录 API 凭据。
+每日/IPO/mac备忘录的 `--config` 选定业务文件，关联 API 使用同目录 `api.toml`，通知总开关和默认类别保留期使用同目录 `setting.toml`。mac备忘录的过期秒数按用户要求独立放在 `daily-digest.toml` 的 `[mac_notes].retention_seconds`。OpenD 的 `host`/`port` 放在 API 文件的 `[opend]`，Cibo 代理在 `[providers.cibo]`；历史评估不记录 API 凭据。

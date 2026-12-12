@@ -68,7 +68,9 @@ class NotificationService:
         self.logger.info("NOTIFICATION_ATTEMPT #%s channel=%s attempt=%s",
                          notification.short_id, channel, attempts)
         try:
-            outbound = replace(notification, retention_seconds=self.retention.get(notification.category))
+            retention = (notification.retention_seconds if notification.retention_seconds is not None
+                         else self.retention.get(notification.category))
+            outbound = replace(notification, retention_seconds=retention or None)
             receipt = self.channels[channel].send(outbound)
         except DeliveryError as exc:
             delay = min(5 * 2 ** (attempts - 1), 60)

@@ -52,7 +52,9 @@
 
 看板共用 `monitoring/http.py` 与 `monitoring/html.py`，保留扫描、处置及成交明细；只读请求不启动采样器。
 
-共享文件写入、锁和 SQLite 连接使用 `storage.py`；每日通知及 IPO 通知共用 `notifications/jobs.py`，业务采集与通知内容各自保留。
+“mac备忘录”由 `data/mac_notes.py` 通过本机 AppleScript 只读指定笔记的纯文本；`notifications/mac_notes.py` 负责独立日程、去重和通知。目标、时间及手机过期秒数在 `daily-digest.toml` 的 `[mac_notes]`，不并入每日通知消息或看板。运行状态位于 `services/mac-notes/main/`，队列位于 `services/notifications/mac-notes/`，均由 `runtime_paths.py` 定位。操作见 [mac备忘录手册](docs/runbooks/mac备忘录.md)。
+
+共享文件写入、锁和 SQLite 连接使用 `storage.py`；每日通知、IPO 及 mac备忘录共用 `notifications/jobs.py`，业务采集与通知内容各自保留。
 
 三个 TOML 配置由 `settings.py` 明确选择文件、读取指定节；不恢复多文件回退或隐式合并。`monitoring/performance.py` 提供按策略、环境、实例隔离的只读历史查询，`monitoring/services.py` 统一管理后台进程。重启沿用已安装的合约和结束时间。
 
@@ -85,4 +87,4 @@
 - 修改代码后，自动重启受影响的进程。
 - 测试类代码保持克制：优先覆盖关键业务逻辑、交易风险和已发现的缺陷，避免重复测试、机械复刻实现或为简单改动堆砌测试。
 
-每日/IPO 的 `--config` 选定业务文件，关联 API 使用同目录 `api.toml`，通知开关和保留期使用同目录 `setting.toml`。OpenD 的 `host`/`port` 放在 API 文件的 `[opend]`，Cibo 代理在 `[providers.cibo]`；历史评估不记录 API 凭据。
+每日/IPO/mac备忘录的 `--config` 选定业务文件，关联 API 使用同目录 `api.toml`，通知总开关及默认类别保留期使用同目录 `setting.toml`。mac备忘录的手机保留期按用户要求独立配置在 `daily-digest.toml` 的 `[mac_notes].retention_seconds`，入队时保存到消息并优先于类别默认值；`0` 表示长期保留。OpenD 的 `host`/`port` 放在 API 文件的 `[opend]`，Cibo 代理在 `[providers.cibo]`；历史评估不记录 API 凭据。

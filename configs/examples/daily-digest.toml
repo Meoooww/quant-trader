@@ -16,3 +16,14 @@ markets = ["HK", "CN", "US"]
 days_back = 7
 days_ahead = 14
 focus = []
+
+# 独立的“mac备忘录”通知，与上面的每日行情消息分开，复用 api.toml 的 Pushover。
+[mac_notes]
+enabled = false
+note_name = "" # 填写要推送的备忘录标题；与 note_id 只填一个
+note_id = "" # 可改用备忘录唯一 ID，改标题后仍能定位
+account = "" # 可选，账户名称；同名时用于缩小范围
+folder = "" # 可选，文件夹名称；仍有多个匹配则报错，不任意选取
+send_time = "11:00"
+timezone = "Asia/Shanghai"
+retention_seconds = 86400 # Pushover 接受后保留 24 小时；0 表示长期保留

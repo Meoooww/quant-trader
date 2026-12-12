@@ -17,7 +17,8 @@ class Notification:
     expires_at: float
     priority: int = 0
     category: str = "general"
-    # Mobile retention is independent of the queue's expires_at deadline.
+    # Mobile retention is independent of the queue deadline. None uses the
+    # category policy; explicit 0 means unlimited, positive values mean seconds.
     retention_seconds: int | None = None
 
     @property

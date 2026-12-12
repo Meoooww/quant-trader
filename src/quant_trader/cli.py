@@ -8,16 +8,17 @@ from quant_trader.strategies.btc_basis import positive
 def main():
     parser = argparse.ArgumentParser()
     commands = parser.add_subparsers(dest="command", required=True)
-    for name in ("daily-digest", "ipo-watch"):
+    for name in ("daily-digest", "ipo-watch", "mac-notes"):
         sub = commands.add_parser(name)
-        actions = ("preview", "send", "once", "watch", "status", "export") if name == "ipo-watch" else ("preview", "send", "once", "watch", "status", "ipo")
+        actions = ("preview", "send", "once", "watch", "status")
+        actions += ("export",) if name == "ipo-watch" else (("ipo",) if name == "daily-digest" else ())
         sub.add_argument("action", choices=actions)
-        sub.add_argument("--config", default=DIGEST_CONFIG if name == "daily-digest" else DEFAULT_CONFIG)
+        sub.add_argument("--config", default=DEFAULT_CONFIG if name == "ipo-watch" else DIGEST_CONFIG)
         sub.add_argument("--wait", type=int, default=15)
         sub.set_defaults(offline=False, replay=None, as_of=None, output=None, report_id=None)
         if name == "daily-digest":
             sub.add_argument("--offline", action="store_true")
-        else:
+        elif name == "ipo-watch":
             for flag in ("replay", "as-of", "output", "report-id"):
                 sub.add_argument("--" + flag)
     recovery = commands.add_parser("cross-spot", help="核对或恢复既有交易，不新建演练")

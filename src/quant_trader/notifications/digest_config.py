@@ -53,7 +53,7 @@ def _text(row, key):
 
 def load_digest(path=DIGEST_CONFIG):
     raw = config_section("", path, required=True)
-    table(raw, {"enabled", "send_time", "timezone", "ipo_calendar", *CATEGORIES}, "daily_digest")
+    table(raw, {"enabled", "send_time", "timezone", "ipo_calendar", "mac_notes", *CATEGORIES}, "daily_digest")
     enabled = boolean(raw.get("enabled", False), "enabled")
     clock = _text(raw, "send_time")
     if not re.fullmatch(r"\d{2}:\d{2}", clock):

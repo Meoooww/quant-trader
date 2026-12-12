@@ -19,6 +19,7 @@ SERVICES = {
     "cross": ("cross-spot-demo", "cross-watch", "cross-watch", ["-m", "quant_trader.execution.cross_watch"]),
     "daily": ("daily-digest", "daily-digest", "daily-digest", ["-m", "quant_trader", "daily-digest", "watch"]),
     "ipo": ("ipo-watch", "ipo-watch", "ipo-watch", ["-m", "quant_trader", "ipo-watch", "watch"]),
+    "mac-notes": ("mac-notes", "mac-notes", "mac-notes", ["-m", "quant_trader", "mac-notes", "watch"]),
     "cross-dashboard": ("cross-dashboard", "cross-dashboard", "cross-dashboard", [str(ROOT / "scripts/serve_cross_dashboard.py")]),
     "daily-dashboard": ("daily-dashboard", "daily-dashboard", "daily-dashboard", [str(ROOT / "scripts/serve_daily_dashboard.py")]),
 }
@@ -44,7 +45,7 @@ def specification(name, args):
             raise ValueError("--days 需大于零且不超过 60")
         command += ["--until", str(int(time.time() + args.days * 86400)), "--contract", args.contract]
         env["HTTPS_PROXY"] = section("okx.demo.network", API_CONFIG).get("proxy", "http://127.0.0.1:7890")
-    if name in {"daily", "ipo"}:
+    if name in {"daily", "ipo", "mac-notes"}:
         command += ["--config", str(Path(args.config).resolve())]
     return dict(Label="local.quant-trader." + suffix, ProgramArguments=command,
                 WorkingDirectory=str(ROOT), EnvironmentVariables=env, RunAtLoad=True,
@@ -56,6 +57,11 @@ def specification(name, args):
 
 
 def validate(name, args):
+    if name == "mac-notes":
+        from quant_trader.notifications.mac_notes import load_settings
+        from quant_trader.notifications.config import load_settings as load_channel
+        if not load_settings(args.config).enabled or load_channel(args.config) is None:
+            raise ValueError("请启用 daily-digest.toml 的 mac_notes 和 setting.toml 的 notifications，并配置 api.toml 的 pushover")
     if name == "daily":
         from quant_trader.notifications.digest_config import load_digest
         settings = load_digest(args.config)
@@ -69,6 +75,9 @@ def validate(name, args):
 
 
 def status(name):
+    if name == "mac-notes":
+        from quant_trader.notifications.mac_notes import status as notes_status
+        notes_status()
     if name in {"basis", "cross"}:
         path = PATHS.service(SERVICES[name][1], "main") / "status.json"
         if path.exists():
@@ -156,7 +165,7 @@ def manage(name, action, args):
 def main(service):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("action", choices=("plan", "install", "start", "restart", "status", "stop", "resume"))
-    parser.add_argument("--config", default=DIGEST_CONFIG if service == "daily" else DEFAULT_CONFIG)
+    parser.add_argument("--config", default=DIGEST_CONFIG if service in {"daily", "mac-notes"} else DEFAULT_CONFIG)
     parser.add_argument("--days", type=float, default=7)
     parser.add_argument("--contract", default="BTC-USD_UM-261225")
     if service == "dashboards":
