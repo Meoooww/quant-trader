@@ -1,20 +1,18 @@
 """Read-only local dashboard for the BTC demo and PAXG paper watcher."""
 from datetime import datetime, timezone
 from decimal import Decimal
-from html import escape
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from .http import serve
 import json
-from pathlib import Path
 import signal
-from threading import Event, Thread
+from threading import Event
 import sqlite3
-from contextlib import closing
 
-from quant_trader.runtime_paths import PATHS, ROOT
+from quant_trader.storage import database as connect_database
+from quant_trader.runtime_paths import PATHS
 from quant_trader.execution.cross_orders import entries
 from quant_trader.monitoring import scan_history
 from quant_trader.monitoring.cross_performance import collect, read as read_performance
-from quant_trader.monitoring.equity_chart import equity_chart
+from quant_trader.monitoring.html import table, page, performance
 DATA = PATHS.cross_journal("demo")
 VENUES = {"okx": "OKX", "binance": "币安"}
 
@@ -29,14 +27,6 @@ def amount(value):
     if value is None:
         return "—"
     return f"{Decimal(str(value)):.6f}"
-
-
-def table(columns, rows, empty):
-    if not rows:
-        return "<p>" + escape(empty) + "</p>"
-    header = "".join(f"<th>{escape(c)}</th>" for c in columns)
-    body = "".join("<tr>" + "".join(f"<td>{escape(str(v))}</td>" for v in row) + "</tr>" for row in rows)
-    return f"<div class='scroll'><table><thead><tr>{header}</tr></thead><tbody>{body}</tbody></table></div>"
 
 
 def btc_rows():
@@ -77,7 +67,7 @@ def paper_rows():
     db = PATHS.paper_wallet
     if not db.exists():
         return []
-    with closing(sqlite3.connect(db.as_uri()+"?mode=ro",uri=True)) as conn:
+    with connect_database(db, readonly=True) as conn:
         if not conn.execute("SELECT 1 FROM sqlite_master WHERE name='trades'").fetchone():
             return []
         rows = []
@@ -90,19 +80,7 @@ def paper_rows():
 
 
 def performance_section(asset, label):
-    result = read_performance(asset)
-    if result is None:
-        return f'<section><h2>{label} · 策略总盈亏</h2><strong class="pnl">—</strong><p>等待首次权益估值。</p></section>'
-    pnl = Decimal(result["pnl"])
-    quality = " · 估值已过期" if result["stale"] else ""
-    if result["pending"]:
-        quality += " · 有未完成交易，按已记录成交暂估"
-    at = datetime.fromtimestamp(result["asof"]/1000).astimezone().strftime("%m-%d %H:%M:%S")
-    summary = f'<section><h2>{label} · 策略总盈亏 · USDT</h2><strong class="pnl {"gain" if pnl >= 0 else "loss"}">{pnl:+,.4f}</strong><p>含手续费与未配平持仓浮盈亏 · 估值时间 {at}{quality}</p></section>'
-    if result["budget"] is None:
-        return summary + '<p>尚未配置该策略的独立本金，权益曲线待资金分配确定后展示。</p>'
-    chart = equity_chart(result["points"], result["budget"], chart_id="equity-"+asset.lower(), currency="USDT")
-    return summary + chart + f'<p class="performance-note">分配本金 {Decimal(result["budget"]):,.4f} USDT；权益＝分配本金＋策略交易净损益。初始库存自身涨跌不计入交易盈亏。曲线自首次采样起记录，历史空档不补造。</p>'
+    return performance(read_performance(asset), label, "USDT", "equity-"+asset.lower())
 
 
 def render():
@@ -133,64 +111,24 @@ def render():
                           positive,missed,fills,errors,amount(best)))
     scans.append(("PAXG 纸上盘",stamp(gold.get("at")),"最优方向",amount(gold.get("best_net_usdt")),gold.get("error") or
                   {"scan":"本轮未成交","same_book":"盘口已处理","paper_fill":"已模拟成交"}.get(gold.get("action"),"等待扫描")))
-    return f"""<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<meta http-equiv="refresh" content="15"><title>跨平台套利 · 交易看板</title><style>
-*{{box-sizing:border-box}}body{{margin:0;background:#f4f6f7;color:#172a32;font:15px/1.65 Inter,-apple-system,BlinkMacSystemFont,sans-serif}}
-main{{max-width:1320px;margin:auto;padding:32px 4vw}}header{{display:flex;align-items:center;justify-content:space-between;gap:12px}}
-h1{{font-size:clamp(25px,4vw,39px);margin:0}}a{{color:#136354}}h2{{font-size:19px;margin:0 0 14px}}
-section{{background:white;border:1px solid #d5dfe1;border-radius:10px;margin:16px 0;padding:20px}}.scroll{{overflow-x:auto}}
-table{{width:100%;border-collapse:collapse;white-space:nowrap;font-variant-numeric:tabular-nums}}th,td{{text-align:left;padding:10px 12px;border-bottom:1px solid #e2e8e9}}th{{color:#52646a;background:#f1f5f4;font-size:13px}}p{{color:#435961}}
-.pnl{{display:block;font-size:34px;font-variant-numeric:tabular-nums}}.gain{{color:#217655}}.loss{{color:#b64c41}}
-.chart-heading,.chart-caption{{display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap}}.chart-heading{{align-items:center}}.chart-heading h2{{margin:0}}
-.ranges{{display:flex;gap:5px}}.ranges button{{border:0;border-radius:6px;background:#f0f4f1;color:#54655b;padding:7px 10px;cursor:pointer}}.ranges button[aria-pressed=true]{{background:#d8eadf;color:#185638}}
-.chart-caption{{font-size:12px;color:#54655b;margin:18px 0 8px}}.equity-panel svg{{display:block;width:100%;min-height:220px}}.performance-note{{font-size:12px;line-height:1.8}}
-@media(max-width:600px){{.equity-panel{{padding:12px;overflow-x:auto}}.equity-panel svg{{min-width:580px}}}}
-</style><main><header><h1>跨平台套利</h1><nav><a href="http://127.0.0.1:18765/">期现套利 ↗</a> · <a href="http://127.0.0.1:18777/">每日通知 ↗</a></nav></header>
-<p>{health} · 最近扫描 {stamp(heartbeat)}（本机时间） · 累计 {int(status.get("cycles",0))} 轮 · 页面每 15 秒刷新</p>
-{performance_section("BTC", "BTC 模拟盘")}
-{performance_section("PAXG", "PAXG 纸上盘")}
-<section><h2>最新扫描</h2>{table(("策略","扫描时间（本机）","方向","预计净收益 USDT","本轮结果"),scans,"等待扫描")}</section>
-<section><h2>今日扫描统计</h2><p>按本机日期累计。正收益按轮计数；所有正收益方向都受库存限制时计为库存错过。历史采集启用前的扫描不计入。</p>{table(("标的","首条记录","记录轮数","正收益轮数","库存错过","自动配平成交","扫描错误","最高预计净收益 USDT"),stats,"等待第一轮历史记录")}</section>
-<section><h2>BTC 模拟盘交易记录</h2>{table(("决策时间","来源","交易腿","成交量 BTC","成交均价 USDT","手续费","双腿状态","本轮净损益 USDT","交易所订单号"),btc_rows(),"暂无 BTC 交易记录")}</section>
-<section><h2>PAXG 纸上成交 · 最近 100 笔</h2>{table(("时间","方向","数量 PAXG","买入均价 USDT","卖出均价 USDT","净损益 USDT"),paper_rows(),"尚无自动纸上成交。")}</section></main></html>"""
+    content = f"<p>{health} · 最近扫描 {stamp(heartbeat)} · 累计 {int(status.get('cycles',0))} 轮</p>"
+    content += performance_section("BTC", "BTC 模拟盘") + performance_section("PAXG", "PAXG 纸上盘")
+    content += "<p>初始库存自身涨跌不计入交易盈亏；扫描统计按本机日期累计。</p>"
+    for title, columns, rows in (
+        ("最新扫描", ("策略","扫描时间","方向","预计净收益 USDT","本轮结果"), scans),
+        ("今日扫描统计", ("标的","首条记录","轮数","正收益","库存错过","配平成交","错误","最高预计收益"), stats),
+        ("BTC 模拟盘交易记录", ("时间","来源","交易腿","BTC 成交量","均价 USDT","手续费","状态","本轮损益 USDT","订单号"), btc_rows()),
+        ("PAXG 纸上成交 · 最近 100 笔", ("时间","方向","数量","买入均价","卖出均价","净损益"), paper_rows())):
+        content += f"<section><h2>{title}</h2>{table(columns, rows)}</section>"
+    return page("跨平台套利", content, refresh=15)
 
-
-class Handler(BaseHTTPRequestHandler):
-    def do_GET(self):
-        if self.path != "/":
-            self.send_error(404)
-            return
-        try:
-            body = render().encode()
-        except (OSError, ValueError, KeyError, sqlite3.Error):
-            self.send_error(503, "Dashboard data unavailable")
-            return
-        self.send_response(200)
-        self.send_header("Content-Type","text/html; charset=utf-8")
-        self.send_header("Cache-Control","no-store")
-        self.send_header("Content-Length",str(len(body)))
-        self.end_headers()
-        self.wfile.write(body)
-
-    def log_request(self, code="-", size="-"):
-        if str(code) != "200":
-            super().log_request(code,size)
 
 
 def main():
     stop = Event()
     for sig in (signal.SIGTERM, signal.SIGINT):
         signal.signal(sig, lambda *_: stop.set())
-    sampler = Thread(target=collect, args=(stop,), daemon=True)
-    with ThreadingHTTPServer(("127.0.0.1",18766),Handler) as server:
-        server.timeout = 1
-        sampler.start()
-        try:
-            while not stop.is_set():
-                server.handle_request()
-        finally:
-            stop.set()
-            sampler.join(timeout=10)
+    serve(render, ("127.0.0.1", 18766), stop, collector=collect)
 
 
 if __name__ == "__main__":

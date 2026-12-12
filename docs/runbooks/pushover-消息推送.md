@@ -28,12 +28,14 @@ curl -sS --max-time 5 -o /dev/null -w '%{http_code}\n' https://api.pushover.net/
 返回 `200` 表示该会话已通过 HTTPS 默认端口 443 访问服务首页。若仍提示域名解析失败，请检查上层受管策略是否允许该域名。
 
 ### 配置写入
+
+通道凭据放在 `configs/local/api.toml`；总开关和类别保留期分别是 `configs/local/setting.toml` 中的 `[notifications].enabled` 与 `[notifications.retention_seconds]`。
 三期每日信息通知见[每日通知手册](每日通知.md)：自动抓取三地 IPO、配置其他名单、预览行情、定时推送及查看独立看板板块；重点由用户指定，不做投资判断。
 
 在 Mac 终端执行下面的命令，打开本地配置文件。找到 `[pushover]` 小节，把三个字段引号里的占位符替换为自己的值并保存。
 
 ```bash
-open -t /Users/a1-6/Documents/workplace/invest/quant-trader/configs/local/notifications.toml
+open -t /Users/a1-6/Documents/workplace/invest/quant-trader/configs/local/api.toml
 ```
 
 在浏览器登录与 iPhone 客户端相同的 Pushover 账号，按下表取值。
@@ -58,13 +60,13 @@ cd /Users/a1-6/Documents/workplace/invest/quant-trader
 ../.venv/bin/python -c 'import requests; print(requests.get("https://api.pushover.net/", timeout=5, allow_redirects=False).status_code)'
 ```
 
-看到 `200` 后，保持 iPhone 解锁并回到主屏幕，执行下面的命令发送一条真实测试通知。
+看到 `200` 后，保持 iPhone 解锁并回到主屏幕，配置好每日通知名单后，执行下面的命令抓取并手动发送一份真实每日通知。该命令不下单，也不占用定时通知当日的去重编号。
 
 ```bash
-PYTHONPATH=src ../.venv/bin/python -m quant_trader --notify-test
+PYTHONPATH=src ../.venv/bin/python -m quant_trader daily-digest send --wait 15
 ```
 
-终端显示 `accepted` 表示 Pushover 已接受请求。手机显示相同短编号即完成验收。
+终端显示 `accepted` 表示 Pushover 已接受请求。手机显示相应通知内容后再确认设备验收。
 
 ### 清空pushover消息
 

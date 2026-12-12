@@ -52,18 +52,8 @@ class RuntimePaths:
     def basis_demo(self, uid):
         return self.strategy("cash-and-carry", "demo", "okx-" + part(str(uid))) / "basis.sqlite3"
 
-    @property
-    def basis_replay(self):
-        return self.strategy("cash-and-carry", "replay", "main") / "basis.sqlite3"
-
-    def binance_orders(self, env):
-        return self.account("binance", env, "main") / "orders"
-
     def notices(self, instance):
         return self.service("notifications", instance) / "notifications.sqlite3"
-
-    def futu_notices(self, alias):
-        return self.notices("futu-sim-" + alias.encode().hex())
 
     def scans(self, env):
         return self.strategy("cross-spot", env, "binance-okx-main") / "scans.sqlite3"

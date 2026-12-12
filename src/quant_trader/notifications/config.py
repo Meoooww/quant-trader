@@ -1,69 +1,42 @@
-from dataclasses import dataclass
+"""Global channel configuration; each service explicitly owns its durable queue."""
 from pathlib import Path
-import tomllib
-
-
-from quant_trader.runtime_paths import ROOT, RuntimePaths
-DEFAULT_CONFIG = ROOT / "configs/local/notifications.toml"
-
-
-@dataclass(frozen=True)
-class Settings:
-    database: Path
-    account: str
-    ttl: int
-    pushover: dict
+from quant_trader.settings import DEFAULT_CONFIG, section, integer
 
 
 def load_settings(path=DEFAULT_CONFIG):
-    path = Path(path)
-    if not path.exists():
-        return None
-    with path.open("rb") as source:
-        config = tomllib.load(source)
+    config = section("notifications", Path(path).with_name("setting.toml"))
     if config.get("enabled", False) is not True:
         return None
-    if config.get("environment") != "SIMULATE" or config.get("gateway") != "FUTU_PAPER":
-        raise ValueError("Only FUTU_PAPER / SIMULATE notifications are supported")
-    account = config.get("account", "")
-    if not isinstance(account, str) or not account.strip() or account.startswith("REPLACE"):
-        raise ValueError("Set a stable account alias before enabling notifications")
-    ttl = config.get("ttl_seconds", 300)
-    if type(ttl) is not int or not 30 <= ttl <= 3600:
-        raise ValueError("ttl_seconds must be between 30 and 3600")
-    section = config.get("pushover", {})
-    if section.get("enabled", True) is not True:
+    channel = section("pushover", Path(path).with_name("api.toml"))
+    if channel.get("enabled", True) is not True:
         return None
     credentials = {}
     for field in ("token", "user", "device"):
-        value = section.get(field)
+        value = channel.get(field)
         if not isinstance(value, str) or not value.strip() or value.startswith("REPLACE"):
-            raise ValueError(f"请在通知配置中填写 pushover.{field}")
+            raise ValueError(f"请在 api.toml 中填写 pushover.{field}")
         credentials[field] = value.strip()
-    database = RuntimePaths(ROOT / "var").futu_notices(account)
-    return Settings(database, account, ttl, credentials)
+    return credentials
 
 
-def load_retention(path=None):
-    path = ROOT / "configs/local/arbitrage.toml" if path is None else Path(path)
-    if not path.exists():
-        return {}
-    with path.open("rb") as source:
-        config = tomllib.load(source)
-    policies = config.get("notifications", {}).get("retention_seconds", {})
+def load_retention(path=DEFAULT_CONFIG):
+    policies = section("notifications", Path(path).with_name("setting.toml")).get("retention_seconds", {})
     if not isinstance(policies, dict):
         raise ValueError("notifications.retention_seconds must be a category table")
     for category, seconds in policies.items():
-        if not category.strip() or type(seconds) is not int or seconds < 0:
-            raise ValueError("notifications.retention_seconds requires nonnegative integer seconds")
+        if not category.strip():
+            raise ValueError("通知类别不能为空")
+        integer(seconds, "notifications.retention_seconds." + category)
     return {category: seconds or None for category, seconds in policies.items()}
 
 
-def build_service(settings, *, retention_path=None):
+def build_service(database, config=DEFAULT_CONFIG):
     from .channels.pushover import PushoverChannel
     from .service import NotificationService
     from .store import Store
 
-    retention = load_retention(retention_path)
-    return NotificationService(Store(settings.database), {"pushover": PushoverChannel(**settings.pushover)},
-                               retention=retention)
+    credentials = load_settings(config)
+    if credentials is None:
+        raise ValueError("请在 setting.toml 启用 notifications，并在 api.toml 配置 pushover")
+    return NotificationService(Store(database), {"pushover": PushoverChannel(**credentials)},
+                               retention=load_retention(config))

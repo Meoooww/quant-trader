@@ -1,97 +1,18 @@
-# 仅提供信息。港美 IPO 读取 OpenD，内地 IPO 暂用东方财富日历，其余名单和重点由用户指定；不做投资判断。
-# 复制至 configs/local/daily-digest.toml；预览后启用。现有通知凭据仍在 notifications.toml。
-# 仅控制自动推送；手动 daily-digest send 每次都会重新抓取并发送。
+# 每日通知：自动推送开关、时间、名单与展示。手动 send 独立发送。
+# decimal_places 为 0–18，超出的小数截去；market/focus 等沿用明确名单。
+# API 凭据和 OpenD 地址读取同目录 api.toml。
 enabled = false
 send_time = "08:00"
 timezone = "Asia/Shanghai"
+crypto = [{"name" = "BTC", "symbol" = "BTC-USDT", "provider" = "okx", "currency" = "USDT", "focus" = false, "decimal_places" = 0}]
+gold = [{"name" = "黄金", "provider" = "metalsdev", "focus" = false, "decimal_places" = 0}]
+indices = [{"name" = "纳指", "symbol" = "^IXIC", "provider" = "yahoo", "focus" = false, "decimal_places" = 0}]
+stocks = [{"name" = "NVDA", "symbol" = "US.NVDA", "provider" = "opend", "currency" = "USD", "focus" = false, "decimal_places" = 0}, {"name" = "PDD", "symbol" = "US.PDD", "provider" = "opend", "currency" = "USD", "focus" = false, "decimal_places" = 0}, {"name" = "MU", "symbol" = "US.MU", "provider" = "opend", "currency" = "USD", "focus" = false, "decimal_places" = 0}, {"name" = "长江电力", "symbol" = "SH.600900", "provider" = "opend", "currency" = "CNY", "focus" = false, "decimal_places" = 0}, {"name" = "中国银行", "symbol" = "SH.601988", "provider" = "opend", "currency" = "CNY", "focus" = false, "decimal_places" = 0}]
+usd = [{"name" = "美元汇率", "provider" = "metalsdev", "focus" = false, "decimal_places" = 0}]
+treasury = [{"name" = "美国 2 年期国债", "provider" = "treasury", "focus" = false, "decimal_places" = 0}]
 
-# 自动查询香港、内地（沪深北）、美国 IPO。日期按源站，范围按配置时区的今天计算。
 [ipo_calendar]
 markets = ["HK", "CN", "US"]
 days_back = 7
 days_ahead = 14
-# 只显示窗口内的申购和上市，分两段换行；每段按 HK、US、CN 排列。
-# markets = [] 可关闭 IPO 自动抓取。长消息自动分条发送。
-# 只匹配用户填写的代码加星，不自动选重点，也不改变顺序。例如 ["HK:00977"]。
 focus = []
-
-# 以下是其他类别的配置示例。
-# 每项独立设置 decimal_places（0–18）：0 不显示小数，1 显示一位；不足补零，超出截去。
-
-[[crypto]]
-name = "BTC"
-symbol = "BTC-USDT"
-provider = "okx"
-currency = "USDT"
-focus = false
-decimal_places = 0
-
-[[gold]]
-name = "黄金"
-provider = "metalsdev"
-focus = false
-decimal_places = 0
-
-[[indices]]
-name = "纳指"
-symbol = "^IXIC"
-provider = "yahoo"
-focus = false
-decimal_places = 0
-
-[[stocks]]
-name = "NVDA"
-symbol = "US.NVDA"
-provider = "opend"
-currency = "USD"
-focus = false
-decimal_places = 0
-
-[[stocks]]
-name = "PDD"
-symbol = "US.PDD"
-provider = "opend"
-currency = "USD"
-focus = false
-decimal_places = 0
-
-[[stocks]]
-name = "MU"
-symbol = "US.MU"
-provider = "opend"
-currency = "USD"
-focus = false
-decimal_places = 0
-
-[[stocks]]
-name = "长江电力"
-symbol = "SH.600900"
-provider = "opend"
-currency = "CNY"
-focus = false
-decimal_places = 0
-
-[[stocks]]
-name = "中国银行"
-symbol = "SH.601988"
-provider = "opend"
-currency = "CNY"
-focus = false
-decimal_places = 0
-
-[[usd]]
-name = "美元汇率"
-provider = "metalsdev"
-focus = false
-decimal_places = 0
-
-[[treasury]]
-name = "美国 2 年期国债"
-provider = "treasury"
-focus = false
-decimal_places = 0
-
-# Metals.Dev API key: configs/local/metals.toml; METALS_DEV_API_KEY optionally overrides it.
-# Treasury yields are the latest available daily 2-year par yield.
-
-# SPCX 在需求中是占位示例，确认实际证券及行情代码后再添加，程序不猜测映射。

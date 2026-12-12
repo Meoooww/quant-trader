@@ -1,8 +1,7 @@
 """One durable decision and an append-only order/fill journal per simulated pair."""
 import json
-import sqlite3
 import time
-from contextlib import contextmanager
+from quant_trader.storage import database
 from hashlib import sha256
 from pathlib import Path
 
@@ -221,16 +220,8 @@ class Ledger:
                   UNIQUE(trade,key));
             """)
 
-    @contextmanager
     def connection(self):
-        db = sqlite3.connect(self.path, timeout=5)
-        db.row_factory = sqlite3.Row
-        try:
-            db.execute("PRAGMA foreign_keys=ON")
-            with db:
-                yield db
-        finally:
-            db.close()
+        return database(self.path, rows=True)
 
     def decide(self, trade, scope, plan, spot, future, now):
         result = evaluate(plan, spot, future, now)

@@ -1,4 +1,4 @@
-import fcntl
+from quant_trader.storage import acquire_lock
 from dataclasses import replace
 import sys
 import threading
@@ -42,16 +42,10 @@ class NotificationService:
     def start(self):
         if self.lock_file is not None:
             return
-        lock_file = self.store.path.with_suffix(".lock").open("a")
         try:
-            fcntl.flock(lock_file, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            self.lock_file = acquire_lock(self.store.path.with_suffix(".lock"))
         except BlockingIOError:
-            lock_file.close()
             raise WorkerAlreadyRunning("Another notification worker owns this database") from None
-        except OSError:
-            lock_file.close()
-            raise
-        self.lock_file = lock_file
         self.stop_event.clear()
         try:
             self.store.cleanup(time.time() - 14 * 86400)

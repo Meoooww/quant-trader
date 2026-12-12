@@ -8,7 +8,7 @@ version = "0.1.0"
 description = "Personal trading application built on vn.py"
 readme = "README.md"
 requires-python = ">=3.12"
-dependencies = ["vnpy", "vnpy_futu", "vnpy_ctastrategy", "vnpy_sqlite", "futu-api", "pandas"]
+dependencies = ["vnpy", "futu-api"]
 
 [project.optional-dependencies]
 binance-spot = ["binance-sdk-spot==14.0.0"]

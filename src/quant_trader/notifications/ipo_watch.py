@@ -1,27 +1,21 @@
 """Daily IPO collection, deterministic evaluation, archive and durable delivery."""
-from contextlib import contextmanager, closing, nullcontext
+from contextlib import ExitStack
+from quant_trader.storage import database as connect_database
 from dataclasses import asdict, replace
 from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal, ROUND_HALF_UP
-import fcntl
 import json
 from pathlib import Path
-import signal
-import sqlite3
-import threading
-import time
 from uuid import uuid4
 
 from quant_trader.data.cibo import Cibo, IpoCandidate, source_date
 from quant_trader.data.ipo_calendar import PublicIpos
 from quant_trader.data.ipo_valuation import ValuationData
-from quant_trader.monitoring.runtime_log import get_logger, setup
 from quant_trader.runtime_paths import PATHS
 from quant_trader.strategies.ipo_config import load_ipo
 from quant_trader.strategies.ipo_hk import evaluate, RULE_VERSION
-from .config import DEFAULT_CONFIG as NOTIFICATION_CONFIG, build_service, load_settings
 from .models import Notification
-from .service import WorkerAlreadyRunning
+from .jobs import run_job
 from . import digest_delivery
 
 
@@ -54,11 +48,8 @@ class Reports:
                 id TEXT PRIMARY KEY, created_at REAL NOT NULL, day TEXT NOT NULL,
                 kind TEXT NOT NULL, report TEXT NOT NULL, raw TEXT)""")
 
-    @contextmanager
     def connect(self):
-        with closing(sqlite3.connect(self.path, timeout=10)) as db:
-            with db:
-                yield db
+        return connect_database(self.path, timeout=10)
 
     def save(self, report, raw, kind, now):
         identifier = uuid4().hex
@@ -86,7 +77,7 @@ def latest_report(path=None):
     path = Path(path or directory() / "evaluations.sqlite3")
     if not path.exists():
         return None
-    with closing(sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True)) as db:
+    with connect_database(path, readonly=True) as db:
         row = db.execute("SELECT report FROM reports ORDER BY created_at DESC,rowid DESC LIMIT 1").fetchone()
     return json.loads(row[0]) if row else None
 
@@ -232,45 +223,6 @@ def queue_report(settings, service, reports, collect_fn, now, manual_id=None, cl
     return "queued", notice
 
 
-@contextmanager
-def watcher_lock():
-    directory().mkdir(parents=True, exist_ok=True)
-    with (directory() / "watch.lock").open("a") as stream:
-        try:
-            fcntl.flock(stream, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except BlockingIOError:
-            raise RuntimeError("另一个 IPO 盯盘进程正在运行") from None
-        yield
-
-
-def heartbeat(state, **extra):
-    directory().mkdir(parents=True, exist_ok=True)
-    path = directory() / "status.json"
-    tmp = path.with_suffix(".tmp")
-    tmp.write_text(dumps({"at": datetime.now(timezone.utc), "state": state, **extra}) + "\n")
-    tmp.replace(path)
-
-
-def wait_delivery(service, notice, seconds):
-    deadline = time.monotonic() + seconds
-    while True:
-        if service.lock_file is None:
-            try:
-                service.start()
-            except WorkerAlreadyRunning:
-                pass
-        rows = digest_delivery.rows(service.store, notice.event_id)
-        if rows and all(r["status"] != "pending" for r in rows):
-            break
-        if time.monotonic() >= deadline:
-            break
-        time.sleep(0.2)
-    for row in rows:
-        print(f"{row['status']} error={row['error'] or '-'}")
-    print("accepted 表示推送服务接受，设备提醒需另行核对。")
-    return 0 if rows and all(r["status"] == "accepted" for r in rows) else 1
-
-
 def status():
     path = directory() / "status.json"
     if path.exists():
@@ -283,106 +235,43 @@ def status():
     else:
         print("尚无 IPO 评估记录。")
     if database().exists():
-        with closing(sqlite3.connect(database().resolve().as_uri() + "?mode=ro", uri=True)) as db:
+        with connect_database(database(), readonly=True) as db:
             rows = db.execute("SELECT event_id,status,error FROM deliveries ORDER BY rowid DESC LIMIT 10").fetchall()
         print(dumps(rows))
 
 
+def perform(settings, service, args):
+    with ExitStack() as stack:
+        now = datetime.fromisoformat(args.as_of) if args.as_of else datetime.now(timezone.utc)
+        if now.tzinfo is None:
+            raise ValueError("--as-of 必须包含时区")
+        def fetch():
+            def resource(reader):
+                if reader is not None:
+                    stack.callback(reader.close)
+                return reader
+            client = resource(Cibo(proxy=settings.proxy)) if not args.replay else None
+            market = resource(ValuationData(settings, now, offline=bool(args.replay)))
+            calendar = resource(PublicIpos(config=settings.api_config)) if not args.replay and any(m != "HK" for m in settings.markets) else None
+            return collect(settings, client, market, now, calendar, args.replay)
+        reports = Reports()
+        if args.action == "preview":
+            report, raw = fetch()
+            report = reports.save(report, raw, "preview", now)
+            print(report["body"])
+            if args.output:
+                reports.export(report["id"], args.output)
+            return int(bool(report["errors"]))
+        return queue_report(settings, service, reports, fetch, now,
+                            uuid4().hex if args.action == "send" else None,
+                            clock=lambda: datetime.now(timezone.utc))
+
+
 def run(args):
-    setup()
-    stop = threading.Event()
-    service = None
-    try:
-        if args.action == "status":
-            status()
-            return 0
-        if args.action == "export":
-            Reports().export(args.report_id, args.output)
-            print(args.output)
-            return 0
-        if args.action == "watch":
-            signal.signal(signal.SIGTERM, lambda *_: stop.set())
-            signal.signal(signal.SIGINT, lambda *_: stop.set())
-        # A preview/manual send may run beside the watcher; stable notification
-        # IDs and the durable queue coordinate their deliveries.
-        lock = watcher_lock() if args.action in {"watch", "once"} else nullcontext()
-        with lock:
-            while not stop.is_set():
-                client = market = calendar = None
-                try:
-                    settings = load_ipo(args.config)
-                    now = datetime.now(timezone.utc)
-                    if args.as_of:
-                        now = datetime.fromisoformat(args.as_of)
-                        if now.tzinfo is None:
-                            raise ValueError("--as-of 必须包含时区")
-                    def fetch():
-                        nonlocal client, market, calendar
-                        client = Cibo(proxy=settings.proxy) if not args.replay else None
-                        market = ValuationData(settings, now, offline=bool(args.replay))
-                        calendar = PublicIpos() if not args.replay and any(m != "HK" for m in settings.markets) else None
-                        return collect(settings, client, market, now, calendar, args.replay)
-                    reports = Reports()
-                    if args.action == "preview":
-                        report, raw = fetch()
-                        report = reports.save(report, raw, "preview", now)
-                        print(report["body"])
-                        print(f"\n评估 #{report['id']}；详细输入与公式已留档。")
-                        if args.output:
-                            reports.export(report["id"], args.output)
-                            print(args.output)
-                        return 1 if report["errors"] else 0
-                    if not settings.enabled and args.action != "send":
-                        if service:
-                            service.close()
-                            service = None
-                        state, notice = "disabled", None
-                    else:
-                        if service is None:
-                            channel = load_settings(args.notification_config or NOTIFICATION_CONFIG)
-                            if channel is None:
-                                raise ValueError("请配置并启用 notifications.toml 的 Pushover 通道")
-                            service = build_service(replace(channel, database=database()))
-                            try:
-                                service.start()
-                            except WorkerAlreadyRunning:
-                                if args.action != "send":
-                                    raise
-                        state, notice = queue_report(settings, service, reports, fetch, now,
-                                                     uuid4().hex if args.action == "send" else None,
-                                                     clock=lambda: datetime.now(timezone.utc))
-                    if args.action in {"watch", "once"}:
-                        heartbeat(state)
-                    if args.action != "watch":
-                        print(state)
-                        if state in {"queued", "already_queued"}:
-                            return wait_delivery(service, notice, args.wait)
-                        return 0 if state == "not_due" else 2
-                except Exception as exc:
-                    message = f"{type(exc).__name__}: {exc}" if isinstance(exc, (ValueError, RuntimeError, OSError, sqlite3.Error)) else type(exc).__name__
-                    get_logger().error("IPO_WATCH %s", message)
-                    if args.action != "watch":
-                        print("IPO 盯盘失败：" + message)
-                        return 2
-                    heartbeat("error", error=message)
-                    if service:
-                        service.close()
-                        service = None
-                finally:
-                    for reader in (client, market, calendar):
-                        if reader:
-                            reader.close()
-                stop.wait(settings.poll_seconds if 'settings' in locals() else 60)
-    except KeyboardInterrupt:
+    if args.action == "status":
+        status()
         return 0
-    except (ValueError, RuntimeError, OSError, sqlite3.Error) as exc:
-        print("IPO 盯盘失败：" + str(exc))
-        return 2
-    finally:
-        if service:
-            service.close()
-        if args.action == "watch" and stop.is_set():
-            heartbeat("stopped")
-    return 0
-
-
+    if args.action == "export":
+        Reports().export(args.report_id, args.output)
+        return 0
+    return run_job("ipo-watch", args, load_ipo, perform, 60)

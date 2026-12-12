@@ -6,19 +6,14 @@ from decimal import Decimal, InvalidOperation
 from io import StringIO
 import os
 from pathlib import Path
-import tomllib
+from quant_trader.settings import API_CONFIG, section
 from urllib.parse import quote as urlquote
 from zoneinfo import ZoneInfo
 
 import requests
 
 from quant_trader.monitoring.runtime_log import get_logger
-from quant_trader.runtime_paths import ROOT
 from .opend import OpenD, OpenDQueryError
-
-
-METALS_CONFIG = ROOT / "configs/local/metals.toml"
-FRED_CONFIG = ROOT / "configs/local/fred.toml"
 
 
 @dataclass(frozen=True)
@@ -59,19 +54,17 @@ def _metals_stamp(value, now):
 
 
 class PublicQuotes:
-    def __init__(self, session=None, metals_config=METALS_CONFIG, opend=None, fred_config=FRED_CONFIG):
+    def __init__(self, session=None, config=API_CONFIG, opend=None):
         self.session = session or requests.Session()
-        self.metals_config = Path(metals_config)
+        self.config = Path(config)
         self._metals = None
         self._metals_at = None
-        self.opend = opend or OpenD()
-        self.fred_config = Path(fred_config)
+        self.opend = opend or OpenD(config=config)
 
     def _fred(self, item, now):
         api_key = os.environ.get("FRED_API_KEY", "").strip()
         if not api_key:
-            with self.fred_config.open("rb") as source:
-                config = tomllib.load(source)
+            config = section("providers.fred", self.config, required=True)
             api_key = config["api_key"].strip()
         if not api_key:
             raise ValueError("FRED API key is not configured")
@@ -122,10 +115,8 @@ class PublicQuotes:
         api_key = os.environ.get("METALS_DEV_API_KEY", "").strip()
         if api_key:
             return api_key
-        try:
-            with self.metals_config.open("rb") as source:
-                config = tomllib.load(source)
-        except FileNotFoundError:
+        config = section("providers.metals", self.config)
+        if not config:
             return ""
         if not isinstance(config, dict) or set(config) != {"api_key"}:
             raise ValueError("Metals.Dev config must contain only api_key")

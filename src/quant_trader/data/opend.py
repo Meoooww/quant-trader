@@ -1,5 +1,6 @@
 """Read-only OpenD access. No trade context, subscriptions or order methods."""
 import os
+from quant_trader.settings import API_CONFIG, section
 
 
 class OpenDQueryError(RuntimeError):
@@ -7,8 +8,9 @@ class OpenDQueryError(RuntimeError):
 
 
 class OpenD:
-    def __init__(self, context_factory=None):
+    def __init__(self, context_factory=None, config=API_CONFIG):
         self.context_factory = context_factory
+        self.config = config
         self.context = None
 
     def _connect(self):
@@ -19,8 +21,9 @@ class OpenD:
                 # the SDK's threads and per-user log files.
                 from futu import OpenQuoteContext
                 factory = OpenQuoteContext
-            context = factory(host=os.environ.get("FUTU_HOST", "127.0.0.1"),
-                              port=int(os.environ.get("FUTU_PORT", "11111")),
+            config = section("opend", self.config)
+            context = factory(host=os.environ.get("FUTU_HOST", config.get("host", "127.0.0.1")),
+                              port=int(os.environ.get("FUTU_PORT", config.get("port", 11111))),
                               is_async_connect=True)
             context.set_sync_query_connect_timeout(4)
             self.context = context

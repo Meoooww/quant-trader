@@ -4,6 +4,8 @@ A recovery never replaces the original order or reuses its client order ID.
 All consumers count each exchange order exactly once.
 """
 
+from quant_trader.strategies.btc_basis import dec
+
 
 def entries(record):
     seen = set()
@@ -28,3 +30,17 @@ def put(record, key, row):
         record["recoveries"][key]["order"] = row
     else:
         record["orders"][key] = row
+
+
+def movements(asset, side, fills):
+    """Native-currency cash flows; execution and historical P&L share this rule."""
+    delta, seen = {asset: dec(0), "USDT": dec(0)}, set()
+    sign = 1 if side == "buy" else -1
+    for identity, qty, amount, currency, fee in fills:
+        if str(identity) in seen:
+            raise ValueError("重复成交编号，需核对")
+        seen.add(str(identity))
+        delta[asset] += sign * dec(qty)
+        delta["USDT"] -= sign * dec(amount)
+        delta[currency] = delta.get(currency, dec(0)) - dec(fee)
+    return delta

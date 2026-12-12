@@ -7,7 +7,7 @@ attempt. Original orders, partial fills and fees are never overwritten.
 from datetime import datetime, timezone
 from decimal import ROUND_FLOOR
 import time
-import tomllib
+from quant_trader.settings import section
 
 from quant_trader.execution import cross_orders, cross_spot as spot
 from quant_trader.execution.arbitrage_thresholds import CONFIG
@@ -15,7 +15,7 @@ from quant_trader.strategies.btc_basis import dec
 
 
 def policy(path=CONFIG):
-    data = tomllib.loads(path.read_text()).get("cross_spot", {}) if path.exists() else {}
+    data = section("arbitrage.cross_spot", path)
     loss = dec(data.get("recovery_max_loss_usdt", "0.10"))
     attempts = data.get("recovery_max_attempts", 3)
     if not loss.is_finite() or loss < 0 or type(attempts) is not int or attempts < 1:

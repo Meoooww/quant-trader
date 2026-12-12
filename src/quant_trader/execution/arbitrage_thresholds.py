@@ -1,16 +1,15 @@
 """Independent per-trade residual limits for the two arbitrage strategies."""
-import tomllib
+from quant_trader.settings import DEFAULT_CONFIG, section
 
-from quant_trader.runtime_paths import ROOT
 from quant_trader.strategies.btc_basis import dec
 
-CONFIG = ROOT / "configs/local/arbitrage.toml"
+CONFIG = DEFAULT_CONFIG
 
 
 def residual_tolerance(strategy, path=None):
     key = {"basis": "residual_tolerance_usd", "cross_spot": "residual_tolerance_usdt"}[strategy]
     path = CONFIG if path is None else path
-    data = tomllib.loads(path.read_text()) if path.exists() else {}
+    data = section("arbitrage", path)
     value = dec(data.get(strategy, {}).get(key, "0"))
     if value < 0:
         raise ValueError(f"[{strategy}] {key} must be nonnegative")

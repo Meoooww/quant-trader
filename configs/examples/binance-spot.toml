@@ -1,8 +1,0 @@
-# Copy to configs/local/binance-spot.toml and fill only the environment in use.
-[demo]
-api_key = ""
-api_secret = ""
-
-[live]
-api_key = ""
-api_secret = ""

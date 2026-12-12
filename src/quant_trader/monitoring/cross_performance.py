@@ -4,21 +4,20 @@ The trading journal is read-only. Samples are independent of browser requests.
 Initial inventory is treated as allocated principal; its standalone market move
 is excluded, so the curve isolates gains/losses caused by strategy trades.
 """
-from contextlib import closing
-from datetime import datetime, timezone
+from datetime import datetime
 from decimal import Decimal
 import json
 import logging
-import sqlite3
 import time
-import tomllib
+from quant_trader.storage import database as connect_database
+from quant_trader.settings import DEFAULT_CONFIG, section as config_section
 
-from quant_trader.runtime_paths import PATHS, ROOT
-from quant_trader.execution.cross_orders import entries
+from quant_trader.runtime_paths import PATHS
+from quant_trader.execution.cross_orders import entries, movements
 
 LOG = logging.getLogger(__name__)
 ZERO = Decimal(0)
-CONFIG = ROOT / "configs/local/strategy-capital.toml"
+CONFIG = DEFAULT_CONFIG
 
 
 def millis(value):
@@ -48,24 +47,15 @@ def journal(asset, paths=PATHS):
                     uncertain = True
                 if not order.get("terminal"):
                     uncertain = True
-                seen = set()
-                for fill_id, qty, amount, ccy, fee in fills:
-                    if str(fill_id) in seen:
-                        raise ValueError("重复成交编号，需核对")
-                    seen.add(str(fill_id))
-                    sign = 1 if side == "buy" else -1
-                    base += sign * Decimal(str(qty))
-                    quote -= sign * Decimal(str(amount))
-                    if ccy == asset:
-                        base -= Decimal(str(fee))
-                    elif ccy == "USDT":
-                        quote -= Decimal(str(fee))
-                    elif Decimal(str(fee)):
-                        raise ValueError("手续费币种尚无估值")
+                if any(f[3] not in (asset, "USDT") and Decimal(str(f[4])) for f in fills):
+                    raise ValueError("手续费币种尚无估值")
+                delta = movements(asset, side, fills)
+                base += delta[asset]
+                quote += delta["USDT"]
             # plan.rebalance is an estimate, not proof of an actual transfer fee.
     else:
         if paths.paper_wallet.exists():
-            with closing(sqlite3.connect(paths.paper_wallet.as_uri()+"?mode=ro", uri=True)) as db:
+            with connect_database(paths.paper_wallet, readonly=True) as db:
                 rows = db.execute("SELECT ts,snapshot FROM trades ORDER BY id").fetchall()
             for ts, raw in rows:
                 record = json.loads(raw)
@@ -89,7 +79,7 @@ def book_mark(books):
 
 
 def allocation(asset, path=CONFIG):
-    config = tomllib.loads(path.read_text()) if path.exists() else {}
+    config = config_section("capital", path)
     section = config.get("cross_btc" if asset == "BTC" else "cross_paxg")
     if section is None:
         # Existing paper strategy starts with this explicitly allocated wallet.
@@ -104,9 +94,9 @@ def allocation(asset, path=CONFIG):
     return result
 
 
-def database(asset, paths=PATHS):
+def database(asset, paths=PATHS, *, instance="binance-okx-main"):
     env = "demo" if asset == "BTC" else "paper"
-    return paths.strategy("cross-spot", env, "binance-okx-main") / "performance.sqlite3"
+    return paths.strategy("cross-spot", env, instance) / "performance.sqlite3"
 
 
 def sample(asset, price, at, *, paths=PATHS, config=CONFIG):
@@ -114,7 +104,7 @@ def sample(asset, price, at, *, paths=PATHS, config=CONFIG):
     allocated = allocation(asset, config)
     path = database(asset, paths)
     path.parent.mkdir(parents=True, exist_ok=True)
-    with closing(sqlite3.connect(path, timeout=2)) as db:
+    with connect_database(path, timeout=2) as db:
         db.executescript("""
             CREATE TABLE IF NOT EXISTS baseline(id INTEGER PRIMARY KEY CHECK(id=1),
                 ts INTEGER, capital TEXT, allocation TEXT, reference TEXT);
@@ -136,14 +126,13 @@ def sample(asset, price, at, *, paths=PATHS, config=CONFIG):
         pnl = flows["quote"] + flows["base"] * price
         db.execute("INSERT OR REPLACE INTO samples VALUES(?,?,?,?,?)",
                    (at, None if capital is None else str(capital + pnl), str(pnl), str(price), int(flows["uncertain"])))
-        db.commit()
 
 
-def read(asset, paths=PATHS):
-    path = database(asset, paths)
+def read(asset, paths=PATHS, *, instance="binance-okx-main", full_history=False):
+    path = database(asset, paths, instance=instance)
     if not path.exists():
         return None
-    with closing(sqlite3.connect(path.as_uri()+"?mode=ro", uri=True, timeout=2)) as db:
+    with connect_database(path, readonly=True, timeout=2) as db:
         db.execute("BEGIN")
         baseline = db.execute("SELECT ts,capital FROM baseline WHERE id=1").fetchone()
         rows = db.execute("SELECT ts,equity,pnl,uncertain FROM samples ORDER BY ts").fetchall()
@@ -154,7 +143,7 @@ def read(asset, paths=PATHS):
     # day at collection resolution. Persisted samples remain untouched.
     selected = {}
     for row in rows:
-        bucket = row[0] if row[0] >= latest[0] - 86400_000 else row[0] // 3600_000 * 3600_000
+        bucket = row[0] if full_history or row[0] >= latest[0] - 86400_000 else row[0] // 3600_000 * 3600_000
         selected[bucket] = row
     points = []
     for ts, equity, _, uncertain in selected.values():
@@ -162,6 +151,8 @@ def read(asset, paths=PATHS):
             points.append(dict(ts=ts, value=equity, gap=bool(points and ts-points[-1]["ts"] > 3*3600_000)))
     return dict(start=baseline[0] if baseline else None, budget=baseline[1] if baseline else None,
                 pnl=latest[2], asof=latest[0], pending=bool(latest[3]), points=points,
+                history=[dict(ts=ts, equity=equity, pnl=pnl, pending=bool(pending))
+                         for ts, equity, pnl, pending in rows] if full_history else [],
                 stale=int(time.time()*1000)-latest[0] > 180_000)
 
 

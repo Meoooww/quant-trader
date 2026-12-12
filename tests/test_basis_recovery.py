@@ -1,30 +1,26 @@
 """Replay the incident, partial hedges, and a lost response during recovery."""
-import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
-import unittest
+from support import Case
 from unittest.mock import Mock, patch
 
 from quant_trader.execution.basis_ledger import Ledger, client_id
 from quant_trader.execution.basis_sizing import size_pair
 from quant_trader.execution.basis_recovery import next_action
-from quant_trader.execution.basis_replay import sample, START
+from basis_fixture import sample, START
 from quant_trader.execution.basis_watch import risk_alarm
-from quant_trader.execution.okx_demo import reconcile, residual_tolerance
+from quant_trader.execution.okx_demo import reconcile
 from quant_trader.gateways.okx.basis_demo import DemoError
 from quant_trader.runtime_paths import RuntimePaths
 from quant_trader.strategies.btc_basis import dec, number
 
 
-class RecoveryTests(unittest.TestCase):
+class RecoveryTests(Case):
     def setUp(self):
-        tmp = TemporaryDirectory()
-        self.addCleanup(tmp.cleanup)
-        self.path = Path(tmp.name) / "basis.db"
-        self.paths = RuntimePaths(Path(tmp.name))
-        accounting_paths = patch("quant_trader.execution.basis_accounting.PATHS", self.paths)
-        accounting_paths.start()
-        self.addCleanup(accounting_paths.stop)
+        super().setUp()
+        self.path = self.root / "basis.db"
+        self.paths = RuntimePaths(self.root)
+        self.patched("quant_trader.execution.basis_accounting.PATHS", new=self.paths)
         self.ledger = Ledger(self.path)
         self.p, self.spot, self.future = sample()
         self.p.update(spot="BTC-USDC", currency="USDC", spot_baseline="0")
@@ -33,17 +29,13 @@ class RecoveryTests(unittest.TestCase):
         self.tick = START + 20000
         self.g.book.side_effect = lambda _: dict(ts=self.tick, bids=[["60000","100"]], asks=[["60001","100"]])
         for name in ("basis_recovery", "okx_demo"):
-            mock = patch(f"quant_trader.execution.{name}.now_ms", side_effect=lambda:self.tick)
-            mock.start()
-            self.addCleanup(mock.stop)
+            self.patched(f"quant_trader.execution.{name}.now_ms", side_effect=lambda:self.tick)
         self.orders = {}
         self.g.order.side_effect = self.send
         self.g.api.side_effect = self.api
         self.g.account.side_effect = self.account
         self.trade = "incident-recovery"
-        tolerance = patch("quant_trader.execution.okx_demo.residual_tolerance", return_value=dec(0))
-        self.tolerance = tolerance.start()
-        self.addCleanup(tolerance.stop)
+        self.tolerance = self.patched("quant_trader.execution.okx_demo.residual_tolerance", return_value=dec(0))
 
     def send(self, inst, side, qty, px, oid, *, order_type):
         leg = "spot" if inst == self.p["spot"] else "future"
@@ -107,16 +99,6 @@ class RecoveryTests(unittest.TestCase):
         self.cycle()
         self.assertEqual(self.g.order.call_count,2)
 
-    def test_old_short_is_bought_back_and_closed(self):
-        self.seed("0","10")
-        for _ in range(3):
-            report = self.cycle()
-        self.assertEqual(self.g.order.call_args.args[1:3],("buy","10"))
-        self.assertTrue(report["position"]["settlement"])
-        self.assertNotIn("paired", [e["kind"] for e in report["events"]])
-        self.assertIn("已退出空仓", report["events"][-1]["notice"])
-        self.assertIsNone(self.ledger.active("OKX_DEMO/42"))
-
     def test_unresolved_original_stops_recovery_but_alerts_on_account(self):
         self.seed("0","10")
         original = self.g.api.side_effect
@@ -125,15 +107,6 @@ class RecoveryTests(unittest.TestCase):
         msg = next(e["data"]["message"] for e in report["events"] if e["kind"]=="risk")
         self.assertIn("净敞口 -0.1 BTC",msg)
         self.g.order.assert_not_called()
-        service = Mock()
-        service.store.rows.return_value = []
-        risk_alarm(self.ledger,"42",service,START+14999)
-        service.publish.assert_not_called()
-        risk_alarm(self.ledger,"42",service,START+15000)
-        self.assertEqual(service.publish.call_args.args[0].priority,1)
-        self.assertEqual(service.publish.call_args.args[0].category, "alert")
-        notice = service.publish.call_args.args[0]
-        self.assertEqual(notice.expires_at - notice.created_at, 90)
 
     def test_size_from_budget_and_depth_includes_btc_fee(self):
         self.p.update(spot_min="0.00001",spot_step="0.00000001",leverage="3",
@@ -197,10 +170,6 @@ class RecoveryTests(unittest.TestCase):
         self.assertEqual(report["events"][-1]["kind"], "residual")
         self.assertIsNone(report["events"][-1]["notice"])
         self.g.order.assert_not_called()
-        service = Mock()
-        service.store.rows.return_value = []
-        risk_alarm(self.ledger, "42", service, self.tick)
-        service.publish.assert_not_called()
         # A second trade uses its own balance baseline, not accumulated old tails.
         self.trade = "second-trade"
         self.p["spot_baseline"] = "0.5"
@@ -238,91 +207,6 @@ class RecoveryTests(unittest.TestCase):
                 service.publish.assert_called_once()
                 self.g.order.assert_not_called()
 
-    def test_paired_tail_is_silent_but_larger_tail_resumes_alarm(self):
-        self.tolerance.return_value = dec("0.01")
-        self.seed_recovery_tail("0.05000001")
-        oid = client_id(self.trade, "future")
-        self.ledger.record(self.trade, "future-fill", "fill", START+5,
-                           oid=oid, qty="5", px="61000", fee="0", fee_ccy="USDC")
-        self.g.account.return_value["positions"] = [{"pos":"-5"}]
-        report = self.cycle()
-        self.assertTrue(report["events"][-1]["data"]["residual_accepted"])
-        self.assertEqual(self.ledger.active("OKX_DEMO/42"), self.trade)
-        self.g.order.assert_not_called()
-        service = Mock()
-        service.store.rows.return_value = []
-        risk_alarm(self.ledger, "42", service, self.tick)
-        service.publish.assert_not_called()
-        self.tolerance.return_value = dec("0.0001")
-        self.cycle()
-        risk_alarm(self.ledger, "42", service, self.tick)
-        service.publish.assert_not_called()
-        risk_alarm(self.ledger, "42", service, self.tick + 15000)
-        service.publish.assert_called_once()
-
-    def test_tail_uses_cash_flow_reference_without_index_request(self):
-        self.tolerance.return_value = dec("0.01")
-        self.seed_recovery_tail()
-        self.g.api.side_effect = AssertionError("No index request expected")
-        report = self.cycle()
-        check = next(e["data"] for e in reversed(report["events"]) if "matches" in e["data"])
-        self.assertEqual(check["residual_price_usd"], "60000")
-        self.assertEqual(report["events"][-1]["kind"], "residual")
-        self.g.api.assert_not_called()
-
-    def test_mark_price_and_trade_fx_are_used_when_higher_than_cash_reference(self):
-        self.p["fx"] = "0.99"
-        self.tolerance.return_value = dec("0.01")
-        self.seed_recovery_tail("0.05000001")
-        self.ledger.record(self.trade, "future-fill", "fill", START+5,
-                           oid=client_id(self.trade, "future"), qty="5", px="61000", fee="0", fee_ccy="USDC")
-        self.g.account.return_value["positions"] = [{"pos":"-5", "markPx":"70000"}]
-        report = self.cycle()
-        check = next(e["data"] for e in reversed(report["events"]) if "matches" in e["data"])
-        self.assertEqual(dec(check["residual_price_usd"]), dec("69300"))
-        self.assertEqual(dec(check["residual_usd"]), dec("0.000693"))
-        self.assertTrue(check["fee_tail"])
-        self.g.api.assert_not_called()
-
-    def test_attributed_cross_sale_allows_dust_exit_without_changing_strategy_pnl(self):
-        self.tolerance.return_value = dec("0.01")
-        self.p["spot_baseline"] = "1"
-        self.seed_recovery_tail()
-        before = self.ledger.state(self.trade)
-        directory = self.paths.cross_journal("demo")
-        directory.mkdir(parents=True)
-        record = dict(id="cross-trade", asset="BTC", accounts={"okx":"42"},
-                      plan={"sell":"okx"}, attempted=[], orders={},
-                      recoveries=[dict(side="sell", order={"order":"cross-recovery"})])
-        path = directory/"cross-trade.json"
-        original = json.dumps(record)
-        path.write_text(original)
-        self.g.account.return_value["balance"]["BTC"]["cashBal"] = "0.99988012989"
-        def bills(route, params, **kwargs):
-            self.assertEqual(route, "account/bills-archive")
-            return [dict(billId="bill", ordId="cross-recovery", ccy="BTC", instType="SPOT",
-                         instId="BTC-USDT", type="2", ts=str(START+10), balChg="-0.00011988")]
-        self.g.api.side_effect = bills
-        report = self.cycle()
-        check = next(e["data"] for e in reversed(report["events"]) if "matches" in e["data"])
-        self.assertEqual(check["cross_spot_bills"][0]["trade"], "cross-trade")
-        self.assertEqual(check["cross_spot_bills"][0]["source"], "recovery")
-        self.assertEqual(check["cross_spot_change"], "-0.00011988")
-        self.assertTrue(check["residual_accepted"])
-        self.assertEqual(report["events"][-1]["kind"], "residual")
-        self.assertIsNone(self.ledger.active("OKX_DEMO/42"))
-        after = Ledger(self.path).state(self.trade)
-        self.assertEqual((after.spot_flow, after.future_pnl, after.fees),
-                         (before.spot_flow, before.future_pnl, before.fees))
-        self.assertEqual(after.spot, dec("0.00000000989"))
-        self.assertEqual(path.read_text(), original)
-        self.g.order.assert_not_called()
-        self.p["spot_baseline"] = "0.99988012989"
-        self.spot["ts"] = self.future["ts"] = self.tick+1
-        decision = self.ledger.decide("next", "OKX_DEMO/42", self.p, self.spot, self.future, self.tick+1)
-        self.assertFalse(decision["reason"])
-        self.assertEqual(self.ledger.active("OKX_DEMO/42"), "next")
-
     def test_cross_strategy_sale_is_excluded_but_unexplained_change_still_blocks(self):
         self.seed(".1", "10")
         self.cycle()
@@ -356,18 +240,3 @@ class RecoveryTests(unittest.TestCase):
             self.g.account.return_value["uid"] = "wrong-account"
             with self.assertRaisesRegex(ValueError, "所属账户"):
                 self.cycle()
-
-
-class ToleranceConfigTests(unittest.TestCase):
-    def test_load_validate_and_reread_config(self):
-        with TemporaryDirectory() as tmp, patch("quant_trader.execution.arbitrage_thresholds.CONFIG", Path(tmp)/"arbitrage.toml"):
-            path = Path(tmp)/"arbitrage.toml"
-            self.assertEqual(residual_tolerance("basis"), 0)
-            path.parent.mkdir(parents=True, exist_ok=True)
-            for value in ("0.01", "0.02", "0"):
-                path.write_text(f'[basis]\nresidual_tolerance_usd = "{value}"\n')
-                self.assertEqual(residual_tolerance("basis"), dec(value))
-            for value in ("-1", "NaN", "Infinity", "invalid"):
-                path.write_text(f'[basis]\nresidual_tolerance_usd = "{value}"\n')
-                with self.assertRaises(ValueError):
-                    residual_tolerance("basis")

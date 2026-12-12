@@ -11,8 +11,8 @@ from .opend import OpenD
 class ValuationData:
     def __init__(self, settings, now, offline=False):
         self.settings, self.now, self.offline = settings, now, offline
-        self.opend = OpenD()
-        self.quotes = PublicQuotes(opend=self.opend)
+        self.opend = OpenD(config=settings.api_config)
+        self.quotes = PublicQuotes(config=settings.api_config, opend=self.opend)
         if settings.proxy:
             self.quotes.session.trust_env = False
             self.quotes.session.proxies.update({"http": settings.proxy, "https": settings.proxy})

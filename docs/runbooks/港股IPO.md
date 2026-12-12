@@ -2,34 +2,29 @@
 
 ### 配置
 
-使用 [configs/local/ipo-hk.toml](../../configs/local/ipo-hk.toml)，完整模板见 [configs/examples/ipo-hk.toml](../../configs/examples/ipo-hk.toml)。Cibo 公开接口无需注册或密钥；推送复用 `configs/local/notifications.toml` 的 Pushover 通道。
+使用 [setting.toml](../../configs/local/setting.toml)，完整模板见 [configs/examples/setting.toml](../../configs/examples/setting.toml)。Cibo 公开接口无需注册或密钥；推送凭据位于同目录 `api.toml` 的 `[pushover]`，代理位于 `[providers.cibo].proxy`；`setting.toml` 只保存用户设定。
 
-`[watch]` 中设置 `enabled = true`，`send_time` 为每日推送时间，默认北京时间 `11:00`。`codes = []` 自动发现未来 31 天内预计上市的港股，逐只读取招股期，只评估尚未截止的事项；也可指定 `codes = ["06800"]`。运行中自动重读配置，已入队的当日消息不因改配置重发。
+`[ipo.watch]` 中设置 `enabled = true`，`send_time` 为每日推送时间，默认北京时间 `11:00`。`codes = []` 自动发现未来 31 天内预计上市的港股，逐只读取招股期，只评估尚未截止的事项；也可指定 `codes = ["06800"]`。运行中自动重读配置，已入队的当日消息不因改配置重发。
 
-现有资金、手续费、融资参数继续使用。在主配置的第一个 TOML 表之前设置：
-
-```toml
-valuation_config = "settings/hk-ipo.toml"
-```
-
-路径相对主配置文件解析，因此本机读取 [configs/local/settings/hk-ipo.toml](../../configs/local/settings/hk-ipo.toml)。模板见 [configs/examples/settings/hk-ipo.toml](../../configs/examples/settings/hk-ipo.toml)：
+资金、手续费、融资参数位于 `[ipo.account]`、`[ipo.fees]`、`[ipo.financing]`。统一估值倍数直接写在同一文件：
 
 ```toml
+[ipo.valuation]
 pe = 12.0
 ps = 1.0
 ```
 
-所有港股 IPO 统一使用这两个倍数，不再逐股选择 PE/PS 同行。当前取值是固定试算假设：PE 12 倍对应约 8.33% 的盈利收益率，PS 1 倍对应市值等于全年收入；不是实时市场平均值，也不代表每家公司的合理估值。两个文件每轮自动重读，已入队的当日消息不重发。
+所有港股 IPO 统一使用这两个倍数，不再逐股选择 PE/PS 同行。当前取值是固定试算假设：PE 12 倍对应约 8.33% 的盈利收益率，PS 1 倍对应市值等于全年收入；不是实时市场平均值，也不代表每家公司的合理估值。全局配置每轮自动重读，已入队的当日消息不重发。
 
 - **PE**：最新完整年度归母净利润（折港元）÷发行后总股数×统一 PE，得到参考卖出价。亏损、零利润或缺少数据时不计算 PE，不把半年利润直接当全年。
 - **PS**：同年度收入（折港元）÷发行后总股数×统一 PS，得到参考卖出价。PE、PS 独立展示，不取平均；PE 无法计算不影响数据完整的 PS。
 - **一手净利润**：分别用 PE、PS 参考卖出价计算，减买卖费用、申购手续费和融资利息；现金与融资分别展示。
-- **统一取值优先**：启用 `valuation_config` 后，所有港股统一按非 A+H 的 PE、PS 两种方法计算，个股的 `methods`、`pe_range`、`ps_range`、`pe_peers` 不覆盖统一设置。个股财务年度、分配、汇率与风险复查配置仍有效。
+- **统一取值优先**：填写 `[ipo.valuation]` 后，所有港股统一按非 A+H 的 PE、PS 两种方法计算，个股的 `methods`、`pe_range`、`ps_range`、`pe_peers` 不覆盖统一设置。个股财务年度、分配、汇率与风险复查配置仍有效。
 - **币种**：财报金额自动按 Yahoo 汇率转换为港元；也可在个股配置填写 `hkd_per_cny` 和带时区的 `fx_as_of`。行情或汇率超过 `quote_max_age_hours`（默认 120 小时）不参与估值。
 - **分配假设**：默认初始公配、甲乙各半、乙组需求为甲组 3.5 倍。可按个股覆盖 `a_share_ratio`、`b_to_a_demand_ratio`；填写 `reallocated_shares` 时必须同时填写 `allocation_note`，说明招股书依据或人工情景，不自动推测未来调拨。
-- **缺失数据**：财报、发行股数或汇率不足时显示待补数据，原因保存在评估记录中。统一配置文件缺失或倍数非正数时报错，不悄悄使用旧值。`risk_reviewed` 仅记录人工复查状态，不代表保证盈利。
+- **缺失数据**：财报、发行股数或汇率不足时显示待补数据，原因保存在评估记录中。统一估值节已填写但字段不全或倍数非正数时报错，不悄悄使用旧值。`risk_reviewed` 仅记录人工复查状态，不代表保证盈利。
 
-兼容未启用 `valuation_config` 的旧配置：逐股填写 `[stocks."五位代码"]` 的 `methods`，以及 `pe_range` / `pe_peers`、`ps_range`；未填写时显示“待配置估值同行”。A+H 使用 `methods = ["ah"]`、`a_symbol` 以及 `ah_discount_range` 或 `ah_peers`，行情由 OpenD 获取。完整字段见主配置模板。
+不设置 `[ipo.valuation]` 时：逐股填写 `[ipo.stocks."五位代码"]` 的 `methods`，以及 `pe_range` / `pe_peers`、`ps_range`；未填写时显示“待配置估值同行”。A+H 使用 `methods = ["ah"]`、`a_symbol` 以及 `ah_discount_range` 或 `ah_peers`，行情由 OpenD 获取。完整字段见主配置模板。
 
 ### 通知格式
 

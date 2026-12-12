@@ -14,21 +14,11 @@ from quant_trader.execution.basis_recovery import ENTRY_MS, act, next_action, su
 from quant_trader.execution.basis_sizing import size_pair
 from quant_trader.execution.arbitrage_thresholds import residual_tolerance, within_tolerance
 from quant_trader.gateways.okx.basis_demo import DemoError, now_ms
-from quant_trader.runtime_paths import PATHS, ROOT
+from quant_trader.runtime_paths import PATHS
 from quant_trader.strategies.btc_basis import DAY, dec, number, positive
 
 
 DEMO_BUDGET_USD = dec("1000")
-
-
-def public_quote(gateway, contract=None):
-    plan = gateway.snapshot({"contract": contract})
-    spot, future = gateway.books(plan["spot"], plan["contract"])
-    fx = gateway.api("market/index-tickers", {"instId":"USDC-USD"}, private=False)[0]
-    return dict(spot=plan["spot"], contract=plan["contract"], expiry=plan["expiry"],
-                btc_per_contract=plan["btc_per_contract"], min_pair_btc=plan["qty"],
-                spot_asks=spot["asks"], future_bids=future["bids"], spot_ts=spot["ts"],
-                future_ts=future["ts"], fx=fx["idxPx"], fx_ts=fx["ts"])
 
 
 def account_fees(gateway, plan):

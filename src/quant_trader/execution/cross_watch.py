@@ -1,12 +1,11 @@
 """Autonomous demo spot watcher. All exchange writes use the existing paired executor."""
 from argparse import Namespace
-from contextlib import contextmanager
+from quant_trader.storage import database as connect_database
+from quant_trader.storage import locked
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
-import fcntl
 import json
 import signal
-import sqlite3
 from threading import Event
 import time
 
@@ -29,13 +28,6 @@ REBALANCE = dec("0")
 
 def now():
     return datetime.now(timezone.utc).isoformat(timespec="seconds")
-
-
-@contextmanager
-def locked(path):
-    with path.open("a") as handle:
-        fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        yield
 
 
 def pending():
@@ -127,7 +119,7 @@ def run():
         signal.signal(sig, lambda *_:stop.set())
     spot.DIRECTORY.mkdir(parents=True,exist_ok=True)
     PATHS.paper_wallet.parent.mkdir(parents=True,exist_ok=True)
-    with locked(WATCH / "lock"), sqlite3.connect(PATHS.paper_wallet) as db, ThreadPoolExecutor(max_workers=1) as accounting:
+    with locked(WATCH / "lock"), connect_database(PATHS.paper_wallet) as db, ThreadPoolExecutor(max_workers=1) as accounting:
         state = json.loads(status.read_text()) if status.exists() else {"cycles":0}
         state.update(started=now(),mode="running",interval_seconds=INTERVAL)
         memory = WatchMemory("cross-watch")

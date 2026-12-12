@@ -2,16 +2,14 @@
 from dataclasses import dataclass, field
 from datetime import datetime, time
 from decimal import Decimal, InvalidOperation
-from pathlib import Path
 import re
-import tomllib
+from pathlib import Path
+from quant_trader.settings import API_CONFIG, DEFAULT_CONFIG, section as config_section, table, boolean, integer, string_list
 from urllib.parse import urlsplit
 from zoneinfo import ZoneInfo
 
-from quant_trader.runtime_paths import ROOT
 
 
-DEFAULT_CONFIG = ROOT / "configs/local/ipo-hk.toml"
 
 
 def number(value, name="数值", minimum=None, maximum=None):
@@ -48,25 +46,16 @@ class IpoSettings:
     poll_seconds: int
     rules: dict
     valuation: dict = field(default_factory=dict)
+    api_config: Path = API_CONFIG
 
 
 def load_ipo(path=DEFAULT_CONFIG):
-    with Path(path).open("rb") as stream:
-        raw = tomllib.load(stream)
-    allowed = {"account", "fees", "financing", "trading_fees", "watch", "stocks", "valuation_config"}
-    if set(raw) - allowed:
-        raise ValueError("IPO 配置含未知顶层字段")
-    valuation = {}
-    if "valuation_config" in raw:
-        filename = raw["valuation_config"]
-        if not isinstance(filename, str) or not filename.strip():
-            raise ValueError("valuation_config 必须是估值配置文件路径")
-        valuation_path = Path(filename)
-        if not valuation_path.is_absolute():
-            valuation_path = Path(path).parent / valuation_path
-        with valuation_path.open("rb") as stream:
-            valuation = tomllib.load(stream)
-        if set(valuation) != {"pe", "ps"}:
+    raw = config_section("ipo", path, required=True)
+    allowed = {"account", "fees", "financing", "trading_fees", "watch", "stocks", "valuation"}
+    table(raw, allowed, "ipo")
+    valuation = raw.get("valuation", {})
+    if "valuation" in raw:
+        if not isinstance(valuation, dict) or set(valuation) != {"pe", "ps"}:
             raise ValueError("统一估值配置必须且只能包含 pe、ps")
         valuation = {key: positive(value, key) for key, value in valuation.items()}
     fields = {
@@ -76,8 +65,7 @@ def load_ipo(path=DEFAULT_CONFIG):
         "trading_fees": {"buy_rate", "sell_rate", "sell_fixed_hkd"},
     }
     for section, keys in fields.items():
-        if not isinstance(raw.get(section), dict) or set(raw[section]) - keys:
-            raise ValueError(f"IPO 配置 {section} 缺失或含未知字段")
+        table(raw.get(section), keys, "ipo." + section)
     if raw["account"].get("currency") != "HKD":
         raise ValueError("IPO 预算币种必须是 HKD")
     positive(raw["account"].get("capital_hkd"), "capital_hkd")
@@ -93,31 +81,20 @@ def load_ipo(path=DEFAULT_CONFIG):
     number(financing.get("interest_days"), "interest_days", 0, 365)
     if "max_loan_hkd" in financing:
         number(financing["max_loan_hkd"], "max_loan_hkd", 0)
-    watch = raw.get("watch", {})
-    if not isinstance(watch, dict):
-        raise ValueError("watch 必须是配置表")
-    if set(watch) - {"enabled", "send_time", "timezone", "markets", "codes", "proxy", "days_ahead",
-                     "margin_max_age_hours", "quote_max_age_hours", "poll_seconds"}:
-        raise ValueError("watch 含未知字段")
-    enabled = watch.get("enabled", False)
-    if type(enabled) is not bool:
-        raise ValueError("watch.enabled 必须是布尔值")
+    watch = table(raw.get("watch", {}), {"enabled", "send_time", "timezone", "markets", "codes", "days_ahead",
+                 "margin_max_age_hours", "quote_max_age_hours", "poll_seconds"}, "watch")
+    enabled = boolean(watch.get("enabled", False), "watch.enabled")
     clock = watch.get("send_time", "11:00")
     if not isinstance(clock, str) or not re.fullmatch(r"\d{2}:\d{2}", clock):
         raise ValueError("watch.send_time 必须是 HH:MM")
-    markets = watch.get("markets", ["HK"])
-    if not isinstance(markets, list) or not markets or any(not isinstance(m, str) or m not in {"HK", "US", "CN"} for m in markets) or len(set(markets)) != len(markets):
-        raise ValueError("watch.markets 必须是 HK/US/CN 的不重复列表")
-    codes = watch.get("codes", [])
-    if not isinstance(codes, list) or any(not isinstance(c, str) or not re.fullmatch(r"\d{5}", c) for c in codes) or len(set(codes)) != len(codes):
-        raise ValueError("watch.codes 必须是不重复的五位港股代码字符串列表")
-    proxy = watch.get("proxy", "")
+    markets = string_list(watch.get("markets", ["HK"]), "watch.markets", choices={"HK", "US", "CN"}, unique=True, nonempty=True)
+    codes = string_list(watch.get("codes", []), "watch.codes", pattern=r"\d{5}", unique=True)
+    api_config = Path(path).with_name("api.toml")
+    proxy = config_section("providers.cibo", api_config).get("proxy", "")
     if not isinstance(proxy, str) or (proxy and (urlsplit(proxy).scheme not in {"http", "https"} or not urlsplit(proxy).hostname)):
-        raise ValueError("watch.proxy 必须是 HTTP 代理地址或空字符串")
-    days = watch.get("days_ahead", 31)
-    poll = watch.get("poll_seconds", 300)
-    if type(days) is not int or not 1 <= days <= 90 or type(poll) is not int or not 30 <= poll <= 3600:
-        raise ValueError("days_ahead 需为 1–90，poll_seconds 需为 30–3600")
+        raise ValueError("api.toml providers.cibo.proxy 必须是 HTTP 代理地址或空字符串")
+    days = integer(watch.get("days_ahead", 31), "days_ahead", 1, 90)
+    poll = integer(watch.get("poll_seconds", 300), "poll_seconds", 30, 3600)
     rules = raw.get("stocks", {})
     if not isinstance(rules, dict):
         raise ValueError("stocks 必须是按股票代码组织的配置表")
@@ -127,9 +104,7 @@ def load_ipo(path=DEFAULT_CONFIG):
     for code, rule in rules.items():
         if not re.fullmatch(r"\d{5}", code) or not isinstance(rule, dict) or set(rule) - rule_fields:
             raise ValueError("stocks 代码或字段无效")
-        methods = rule.get("methods", [])
-        if not isinstance(methods, list) or any(not isinstance(m, str) or m not in {"pe", "ps", "ah"} for m in methods) or len(set(methods)) != len(methods):
-            raise ValueError(f"{code}.methods 只支持 pe/ps/ah")
+        string_list(rule.get("methods", []), f"{code}.methods", choices={"pe", "ps", "ah"}, unique=True)
         for key in ("pe_range", "ps_range", "ah_discount_range"):
             if key in rule:
                 values = rule[key]
@@ -141,11 +116,9 @@ def load_ipo(path=DEFAULT_CONFIG):
         for key in ("allocation_note", "note"):
             if key in rule and (not isinstance(rule[key], str) or len(rule[key]) > 200 or any(ord(c) < 32 for c in rule[key])):
                 raise ValueError(f"{key} 需为 200 字以内的单行文字")
-        if "risk_reviewed" in rule and type(rule["risk_reviewed"]) is not bool:
-            raise ValueError("risk_reviewed 必须是布尔值")
+        boolean(rule.get("risk_reviewed", False), "risk_reviewed")
         for key in ("financial_year", "application_shares", "reallocated_shares"):
-            if key in rule and (type(rule[key]) is not int or rule[key] < 0):
-                raise ValueError(f"{key} 必须是非负整数")
+            integer(rule.get(key, 0), key)
         if rule.get("reallocated_shares", 0) and not rule.get("allocation_note"):
             raise ValueError("填写调拨股数时需同时填写 allocation_note 来源或情景说明")
         if "a_share_ratio" in rule:
@@ -153,9 +126,7 @@ def load_ipo(path=DEFAULT_CONFIG):
             number(rule["a_share_ratio"], "a_share_ratio", 0, 1)
         if "b_to_a_demand_ratio" in rule:
             positive(rule["b_to_a_demand_ratio"], "b_to_a_demand_ratio")
-        peers = rule.get("pe_peers", [])
-        if not isinstance(peers, list) or any(not isinstance(x, str) or not re.fullmatch(r"HK\.\d{5}", x) for x in peers):
-            raise ValueError("pe_peers 需为 HK.代码列表")
+        string_list(rule.get("pe_peers", []), "pe_peers", pattern=r"HK\.\d{5}")
         if "a_symbol" in rule and (not isinstance(rule["a_symbol"], str) or not re.fullmatch(r"(?:SH|SZ)\.\d{6}", rule["a_symbol"])):
             raise ValueError("a_symbol 需为 SH/SZ.六位代码")
         if not isinstance(rule.get("ah_peers", []), list):
@@ -181,4 +152,4 @@ def load_ipo(path=DEFAULT_CONFIG):
     return IpoSettings(raw, enabled, time.fromisoformat(clock), ZoneInfo(zone),
                        tuple(markets), tuple(codes), proxy, days,
                        positive(watch.get("margin_max_age_hours", 24), "margin_max_age_hours"),
-                       positive(watch.get("quote_max_age_hours", 120), "quote_max_age_hours"), poll, rules, valuation)
+                       positive(watch.get("quote_max_age_hours", 120), "quote_max_age_hours"), poll, rules, valuation, api_config)

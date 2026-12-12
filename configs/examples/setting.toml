@@ -1,0 +1,77 @@
+# 用户设定：策略、资金、风险阈值、IPO 估值及通知开关。
+# 每日通知见 daily-digest.toml，接入凭据和代理见 api.toml。
+[notifications]
+enabled = false
+
+[notifications.retention_seconds]
+error = 86400
+alert = 86400
+
+[capital]
+[capital.cross_paxg]
+quote = "200"
+base = "0.04"
+
+[arbitrage]
+[arbitrage.basis]
+residual_tolerance_usd = "0.01"
+
+[arbitrage.cross_spot]
+residual_tolerance_usdt = "0.01"
+recovery_max_loss_usdt = "0.10"
+recovery_max_attempts = 3
+
+[ipo]
+[ipo.account]
+currency = "HKD"
+capital_hkd = 200000.0
+
+[ipo.fees]
+cash_subscription_hkd = 5.0
+financing_subscription_hkd = 100.0
+
+[ipo.financing]
+total_leverage = 10.0
+annual_interest_rate = 0.0
+interest_days = 3
+
+[ipo.trading_fees]
+buy_rate = 0.011
+sell_rate = 0.0015
+sell_fixed_hkd = 20.0
+
+[ipo.watch]
+enabled = false
+send_time = "11:00"
+timezone = "Asia/Shanghai"
+markets = ["HK"]
+codes = []
+days_ahead = 31
+margin_max_age_hours = 24
+quote_max_age_hours = 120
+poll_seconds = 300
+
+[ipo.valuation]
+pe = 12.0
+ps = 1.0
+
+# 分配本金首次记录后固定；后续变动须先登记资金流，不自动重置权益历史。
+# [capital.cross_btc]
+# quote = "1000"
+# base = "0"
+# 每笔独立判断尾差，不累计旧尾差；恢复次数和亏损上限分别配置。
+# 逐股估值示例：统一 ipo.valuation 优先；移除该节才使用逐股倍数/同行。
+# [ipo.stocks."06800"]
+# methods = ["pe", "ps", "ah"]
+# pe_range = [10.0, 15.0]  # 或 pe_peers = ["HK.00001"]
+# ps_range = [2.0, 3.0]
+# a_symbol = "SH.600000"
+# ah_discount_range = [0.45, 0.53]
+# ah_peers = [{a = "SH.600001", h = "HK.00001"}]
+# financial_year = 2025
+# risk_reviewed = false
+# allocation_note = "调拨情景来源"
+# reallocated_shares = 0
+# application_shares = 1000
+# hkd_per_cny = 1.1
+# fx_as_of = "2026-12-11T09:00:00+08:00"

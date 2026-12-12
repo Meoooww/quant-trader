@@ -1,16 +1,14 @@
 """One-shot paired spot orders on Binance Demo and OKX Demo."""
-import argparse
-import fcntl
+from quant_trader.storage import locked
 import json
-import os
 import re
 import sys
 import time
 from concurrent.futures import ThreadPoolExecutor
-from decimal import ROUND_CEILING, ROUND_FLOOR
 from uuid import uuid4
 
 import requests
+from quant_trader.storage import write_json as write
 
 from quant_trader.execution import cross_orders
 from quant_trader.execution.arbitrage_thresholds import residual_tolerance, within_tolerance
@@ -22,17 +20,7 @@ from quant_trader.strategies.btc_basis import dec, number, positive
 from quant_trader.strategies.cross_spot import evaluate, paper_fills
 
 DIRECTORY = PATHS.cross_journal("demo")
-PAPER_DIRECTORY = PATHS.cross_journal("paper")
 VENUES = ("binance", "okx")
-
-
-def write(path, record):
-    tmp = path.with_suffix(".tmp")
-    with tmp.open("w") as fp:
-        json.dump(record, fp, default=str, ensure_ascii=False, indent=2)
-        fp.flush()
-        os.fsync(fp.fileno())
-    os.replace(tmp, path)
 
 
 def parallel(functions):
@@ -55,18 +43,12 @@ def capture(getters):
     return books
 
 
-def account_plan(venues, asset, qty, rebalance, drill):
+def account_plan(venues, asset, qty, rebalance):
     profiles = parallel({k:v.prepare for k,v in venues.items()})
     books = capture({k:v.book for k,v in venues.items()})
     plans = evaluate(books, {k:p["fees"] for k,p in profiles.items()}, qty, rebalance)
     for p in plans:
         buyer, seller = profiles[p["buy"]], profiles[p["sell"]]
-        # In an explicit demo drill, allow up to 10 bps movement per leg.
-        if drill:
-            for key, venue, factor, rounding in (
-                ("buy_limit",buyer,dec("1.001"),ROUND_CEILING),
-                ("sell_limit",seller,dec("0.999"),ROUND_FLOOR)):
-                p[key] = (p[key]*factor/venue["tick"]).to_integral_value(rounding=rounding)*venue["tick"]
         max_cost, proceeds = qty*p["buy_limit"], qty*p["sell_limit"]
         p["limit_net"] = proceeds*(1-seller["fees"]["sell"])-max_cost*(1+buyer["fees"]["buy"])-rebalance
         why = []
@@ -77,9 +59,9 @@ def account_plan(venues, asset, qty, rebalance, drill):
             why.append("买方 USDT 不足")
         if qty > seller["balance"].get(asset,0):
             why.append("卖方现货库存不足")
-        if max_cost > (12 if drill else 1000):
+        if max_cost > 1000:
             why.append("超过模拟单金额上限")
-        if (not drill and p["limit_net"] <= 0) or (drill and p["limit_net"] < dec("-0.10")):
+        if p["limit_net"] <= 0:
             why.append("限价计入费用后收益不足")
         p["blocked"] = why
     return profiles, books, plans
@@ -154,14 +136,10 @@ def settle(record, after=None):
                 if side == "buy":
                     base_fee_reserve += fee
             entries = [(None, qty, quote, ccy, fee)]
-        for _, qty, quote, ccy, fee in entries:
-            qty, quote, fee = dec(qty), dec(quote), dec(fee)
-            sign = 1 if side == "buy" else -1
-            delta[venue][asset] += sign*qty
-            delta[venue]["USDT"] -= sign*quote
-            delta[venue][ccy] = delta[venue].get(ccy, dec(0))-fee
-            if side == "buy":
-                buy_cost += quote
+        for currency, amount in cross_orders.movements(asset, side, entries).items():
+            delta[venue][currency] = delta[venue].get(currency, dec(0)) + amount
+        if side == "buy":
+            buy_cost += sum((dec(fill[2]) for fill in entries), dec(0))
     bought = sum((dec(row["qty"]) for _, side, row in orders if row and side == "buy"), dec(0))
     sold = sum((dec(row["qty"]) for _, side, row in orders if row and side == "sell"), dec(0))
     base_change = sum(d[asset] for d in delta.values())
@@ -243,122 +221,48 @@ def replay_paper(record):
     return plans
 
 
-def main(argv):
-    parser = argparse.ArgumentParser(prog="quant-trader cross-spot")
-    subs = parser.add_subparsers(dest="action",required=True)
-    for name in ("paper","check","open","drill"):
-        sub = subs.add_parser(name)
-        sub.add_argument("asset",choices=("BTC","PAXG"))
-        sub.add_argument("--qty",required=True,type=positive)
-        sub.add_argument("--rebalance-usdt",required=True,type=dec)
-        if name in ("open", "drill"):
-            sub.add_argument("--buy", choices=VENUES, help="指定买入平台，默认选择可执行方向中限价净收益较高的一方")
-    for name in ("sync","replay","hedge","recover"):
-        sub = subs.add_parser(name)
-        sub.add_argument("id")
-        if name == "recover":
-            sub.add_argument("--max-loss", type=positive, required=True, help="本笔含既有成交的最大合计亏损，USDT")
-        if name == "hedge":
-            sub.add_argument("--reprice-drill", action="store_true",help="演练按当前盘口补腿，沿用每笔 0.10 USDT 损失上限")
-            sub.add_argument("--max-drill-loss",type=positive,default=dec("0.10"),
-                             help="演练补腿允许的最大合计损失，单位为虚拟 USDT")
-    args = parser.parse_args(argv)
-    DIRECTORY.mkdir(parents=True,exist_ok=True)
+def recover_command(args):
+    DIRECTORY.mkdir(parents=True, exist_ok=True)
     try:
-        with (DIRECTORY/"lock").open("a") as lock:
-            fcntl.flock(lock,fcntl.LOCK_EX | fcntl.LOCK_NB)
+        with locked(DIRECTORY / "lock"):
             result = dispatch(args)
-        print(json.dumps(result,default=str,ensure_ascii=False))
-        if isinstance(result,dict) and result.get("state") == "attention":
-            parser.exit(1, f"两腿尚未核对一致，请执行 cross-spot sync {result['id']}\n")
+        print(json.dumps(result, default=str, ensure_ascii=False))
+        if result.get("state") == "attention":
+            print(f"两腿尚未核对一致，请执行 cross-spot sync {result['id']}", file=sys.stderr)
+            return 1
+        return 0
     except Exception as exc:
-        # URLs from signed SDK exceptions may include signatures.
-        from quant_trader.gateways.okx.basis_demo import DemoError
-        msg = str(exc) if isinstance(exc,(ValueError,DemoError,FileNotFoundError)) else type(exc).__name__
-        parser.exit(1, f"跨平台操作中止：{msg}\n")
+        from quant_trader.execution.cross_recovery import safe_error
+        message = str(exc) if type(exc) in (ValueError, FileNotFoundError) else safe_error(exc)
+        print("跨平台操作中止：" + message, file=sys.stderr)
+        return 1
 
 
 def dispatch(args):
-    if args.action in ("sync","replay","hedge","recover"):
-        if not re.fullmatch(r"[a-f0-9]{24}",args.id):
+    if args.action in ("sync", "recover"):
+        if not re.fullmatch(r"[a-f0-9]{24}", args.id):
             raise ValueError("交易编号格式无效")
-        path = DIRECTORY/(args.id+".json")
-        if args.action == "replay" and not path.exists():
-            path = PAPER_DIRECTORY/(args.id+".json")
+        path = DIRECTORY / (args.id + ".json")
         record = json.loads(path.read_text())
-        if args.action == "replay":
-            if record.get("mode") != "paper":
-                settle(record, record.get("after"))
-                return record
-            return replay_paper(record)
-        if record.get("mode") == "paper":
-            return record
         venues = adapters(record["asset"])
         record["residual_tolerance_usdt"] = residual_tolerance("cross_spot")
-        if args.action == "recover":
-            from quant_trader.execution.cross_recovery import recover
-            return recover(record, venues, path, getattr(args, "max_loss", None),
-                           automatic=getattr(args, "automatic", False))
         if args.action == "sync":
             return sync_orders(record, venues, path)
-        profiles = parallel({k:v.prepare for k,v in venues.items()})
-        if any(p["account"] != record["accounts"][k] for k,p in profiles.items()):
-            raise ValueError("模拟账户与原交易不一致")
-        record.setdefault("rates", {k:p["fees"] for k,p in profiles.items()})
-        reconcile(record, venues)
-        write(path,record)
-        if record["state"] in ("paired", "no_fill"):
-            return record
-        if args.action == "hedge":
-            plan = record["plan"]
-            if (record.get("recoveries") or record["attempted"] != ["buy"] or not confirmed(record["orders"]["buy"])
-                    or dec(record["orders"]["buy"]["qty"]) != positive(plan["qty"])):
-                raise ValueError("只能补齐买单已明确全额成交且从未发出卖单的交易")
-            seller = venues[plan["sell"]]
-            qty, limit = positive(plan["qty"]), positive(plan["sell_limit"])
-            if profiles[plan["sell"]]["balance"].get(record["asset"],0) < qty:
-                raise ValueError("卖方库存不足")
-            book = seller.book()
-            if args.reprice_drill:
-                if record["mode"] != "drill":
-                    raise ValueError("仅演练允许按当前盘口重新定价")
-                rule = profiles[plan["sell"]]
-                tick = rule["tick"]
-                limit = (dec(book["bids"][0][0])*dec("0.999")/tick).to_integral_value(rounding=ROUND_FLOOR)*tick
-                buy_order = record["orders"]["buy"]
-                buy_cost = dec(buy_order.get("quote", qty*positive(plan["buy_limit"])))
-                buy_rate = profiles[plan["buy"]]["fees"]["buy"]
-                worst = qty*limit*(1-rule["fees"]["sell"])-buy_cost*(1+buy_rate)-dec(plan["rebalance"])
-                if worst < -args.max_drill_loss:
-                    raise ValueError(f"当前补腿最坏估算 {number(worst)} USDT，超出演练损失上限")
-            available = sum(dec(level[1]) for level in book["bids"] if dec(level[0]) >= limit)
-            if available < qty:
-                raise ValueError("原卖出限价内深度不足，保留原交易等待核对")
-            record["attempted"].append("sell")
-            record["hedge_sell_limit"] = limit
-            if args.reprice_drill:
-                record["hedge_max_drill_loss"] = args.max_drill_loss
-            write(path,record)
-            seller.place("sell",number(qty),number(limit),record["id"]+"sell")
-            reconcile(record, venues)
-        write(path,record)
-        return record
+        from quant_trader.execution.cross_recovery import recover
+        return recover(record, venues, path, getattr(args, "max_loss", None),
+                       automatic=getattr(args, "automatic", False))
+    if args.action != "open":
+        raise ValueError("仅支持现用自动开仓及既有交易恢复")
     asset, qty, cost = args.asset, args.qty, args.rebalance_usdt
     if cost < 0:
         raise ValueError("调资费用不能为负")
     tid = uuid4().hex[:24]
     path = DIRECTORY/(tid+".json")
-    if args.action == "paper":
-        path = PAPER_DIRECTORY/(tid+".json")
-        path.parent.mkdir(parents=True,exist_ok=True)
-        record = dict(id=tid,**public_paper(asset,qty,cost))
-        write(path,record)
-        return dict(id=tid,mode="paper",plans=record["plans"])
     venues = adapters(asset)
-    profiles, books, plans = account_plan(venues,asset,qty,cost,args.action=="drill")
+    profiles, books, plans = account_plan(venues,asset,qty,cost)
     buyer = getattr(args, "buy", None)
     eligible = [p for p in plans if not p["blocked"] and buyer in (None,p["buy"])]
-    if args.action == "check" or not eligible:
+    if not eligible:
         result = dict(submitted=False,plans=plans)
         if getattr(args,"source",None) == "watch" and any(p["limit_net"] > 0 for p in plans):
             result["_evidence"] = {"books":books,"fees":{k:p["fees"] for k,p in profiles.items()},

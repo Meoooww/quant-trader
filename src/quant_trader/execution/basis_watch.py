@@ -1,15 +1,12 @@
 """Supervised, bounded OKX demo monitor; state survives restarts."""
 import argparse
-from dataclasses import replace
-import fcntl
+from quant_trader.storage import acquire_lock, write_json as save
 import json
 import os
-from pathlib import Path
 import signal
 import threading
 import time
 
-from vnpy.event import EventEngine
 
 from quant_trader.execution.okx_demo import ledger_for, load_benchmark, opening, prepare, reconcile
 from quant_trader.execution.watch_equity import snapshot
@@ -20,17 +17,11 @@ from quant_trader.monitoring.okx_dashboard import serve_until_stopped
 from quant_trader.monitoring.okx_page import render
 from quant_trader.monitoring.watch_memory import WatchMemory
 from quant_trader.runtime_paths import PATHS
-from quant_trader.notifications.config import build_service, load_settings
+from quant_trader.notifications.config import build_service
 from quant_trader.notifications.models import Notification
 
 DIRECTORY = PATHS.basis_watch
 STATUS = DIRECTORY / "status.json"
-
-
-def save(path, data):
-    tmp = path.with_suffix(".tmp")
-    tmp.write_text(json.dumps(data, ensure_ascii=False, indent=2, default=str))
-    tmp.replace(path)
 
 
 def pending_notifications(ledger, service):
@@ -151,16 +142,12 @@ def main():
     if not 15 <= args.interval <= 3600:
         parser.error("interval must be 15–3600 seconds")
     DIRECTORY.mkdir(parents=True,exist_ok=True)
-    lock = (DIRECTORY/"worker.lock").open("a")
     try:
-        fcntl.flock(lock,fcntl.LOCK_EX | fcntl.LOCK_NB)
+        lock = acquire_lock(DIRECTORY / "worker.lock")
     except BlockingIOError:
         return
     log = setup()
-    settings = load_settings()
-    if not settings:
-        raise ValueError("请先启用 Pushover")
-    service = build_service(replace(settings,database=PATHS.notices("basis-watch")))
+    service = build_service(PATHS.notices("basis-watch"))
     service.start()
     stop = threading.Event()
     for sig in (signal.SIGINT,signal.SIGTERM):
@@ -176,7 +163,7 @@ def main():
             state.pop("pause")
             save(STATUS,state)
         request.unlink()
-    watch = Watch(DemoGateway(EventEngine()),service,state,args.until*1000,args.contract)
+    watch = Watch(DemoGateway(None),service,state,args.until*1000,args.contract)
     alarm = threading.Thread(target=monitor_risk, args=(watch, stop, log), daemon=True)
     dashboard = threading.Thread(target=serve_until_stopped, args=(stop, log), daemon=True)
     dashboard.start()

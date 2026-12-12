@@ -1,7 +1,6 @@
-from contextlib import contextmanager
+from quant_trader.storage import database
 from pathlib import Path
 import json
-import sqlite3
 
 from .models import Notification
 
@@ -35,16 +34,8 @@ class Store:
                 ON deliveries(channel, status, next_attempt);
             """)
 
-    @contextmanager
     def connection(self):
-        connection = sqlite3.connect(self.path, timeout=0.05)
-        connection.row_factory = sqlite3.Row
-        connection.execute("PRAGMA foreign_keys=ON")
-        try:
-            with connection:
-                yield connection
-        finally:
-            connection.close()
+        return database(self.path, timeout=0.05, rows=True)
 
     def enqueue(self, notification, channels, *, related=()):
         notifications = (notification, *related)

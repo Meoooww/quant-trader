@@ -11,7 +11,6 @@
 | 路径 | 用途 |
 | --- | --- |
 | `src/quant_trader/cli.py` | 命令参数和入口 |
-| `src/quant_trader/bootstrap.py` | 引擎、网关、策略和服务装配 |
 | `src/quant_trader/strategies/` | 交易策略 |
 | `src/quant_trader/gateways/` | 按券商组织的自有网关及兼容修复 |
 | `src/quant_trader/monitoring/` | 日志、心跳、健康检查 |
@@ -21,34 +20,41 @@
 | `src/quant_trader/portfolio/` | 组合目标和资金分配 |
 | `src/quant_trader/data/` | 行情、新闻采集及标准化代码 |
 | `src/quant_trader/backtesting/` | 回测装配与评估 |
-| `scripts/` | 手动检查、安装、维护脚本，不承载核心业务 |
-| `tests/` | 按被测模块组织的测试 |
-| `configs/examples/` | 可提交的配置模板 |
-| `configs/local/` | 本机配置与凭据，不提交 Git |
+| `scripts/` | 服务和看板薄入口，不承载核心业务 |
+| `tests/` | 核心离线验收及共用夹具，覆盖执行恢复、资金隔离、通知持久化、配置与估值 |
+| `configs/examples/` | setting.toml、daily-digest.toml、api.toml 三份无密钥模板 |
+| `configs/local/` | 三份同名本机配置；用户设定、每日通知、API 接入分开，不提交 Git |
 | `docs/runbooks/` | 各项配置的获取、写入手册、启动、排障、验收手册 |
 | `docs/incidents/` | 故障记录，保留发生时的路径和命令 |
 | `research/` | 实验与 Notebook |
 | `var/` | 新增运行数据、通知数据库和报告，不提交 Git |
 | `var/logs/` | 应用日志、轮转归档和后台进程的标准输出与错误输出 |
+| `var/strategies/nvda/` | 经用户确认退役的策略源码与说明，不加载、不计入生产代码 |
 
 表中包含未来模块，只在有实际代码或文件时创建目录。不要为了目录完整添加空模块，也不要把核心业务塞进通用的 `utils.py` 或辅助脚本。
 
 ### `var/` 运行数据
 
-以下路径相对 `quant-trader/var/`。运行数据只使用四个顶层目录；路径统一由 [runtime_paths.py](src/quant_trader/runtime_paths.py) 定位。
+以下路径相对 `quant-trader/var/`。现行运行数据只使用以下四个顶层目录；其中 `strategies/nvda/` 是不运行的源码归档。路径统一由 [runtime_paths.py](src/quant_trader/runtime_paths.py) 定位。
 
 | 目录 | 去这里查什么 | 常用位置 |
 | --- | --- | --- |
 | `strategies/` | 策略为什么下单、两腿是否配平、盈亏多少 | 跨平台：`cross-spot/<demo或paper>/binance-okx-main/` 下有 `scans.sqlite3` 和按编号保存的 `trades/*.json`；纸上成交、库存和通知发布游标在 paper 实例的 `paper.sqlite3`；两个环境各自的 `performance.sqlite3` 保存分配本金和权益采样。期现：`cash-and-carry/demo/okx-<UID>/basis.sqlite3`；离线回放在 `cash-and-carry/replay/main/basis.sqlite3`。 |
 | `accounts/` | 单一平台的订单编号、账户操作凭据记录（不含 API 密钥） | `binance/<环境>/main/orders/` 保存手动下单编号；`okx/demo/<UID>/cash-preparation/` 保存模拟资金准备记录和回执。 |
-| `services/` | 盯盘心跳、后台配置和通知投递状态 | `cross-watch/main/` 和 `basis-watch/main/` 保存状态、运行锁及启动配置；期现看板页面在后者。跨平台看板启动配置在 `cross-dashboard/main/`，每日通知页面启动配置在 `daily-dashboard/main/`。推送队列在 `notifications/<服务实例>/notifications.sqlite3`，富途按模拟账户别名的十六进制编码隔离。 |
+| `services/` | 盯盘心跳、后台配置和通知投递状态 | `cross-watch/main/` 和 `basis-watch/main/` 保存状态、运行锁及启动配置；期现看板页面在后者。跨平台看板启动配置在 `cross-dashboard/main/`，每日通知页面启动配置在 `daily-dashboard/main/`。推送队列在 `notifications/<服务实例>/notifications.sqlite3`；已退役富途通知的旧队列保留原位。 |
 | `logs/` | 程序报错、启动和退出 | `runtime.log`、归档和各服务的标准输出、错误日志。 |
 
 扫描明细保留 7 天，每日汇总长期保存。不要重建旧顶层目录、设置双写或从目录是否存在猜测账本位置。迁移快照置于项目的 `.runtime-backups/`（不进 Git），不作为运行数据源。完整设计见[长期目录约定](docs/architecture.md#运行数据目录长期约定)。
 
 每日通知的原文和投递状态存于 `services/notifications/daily-digest/notifications.sqlite3`，独立后台启动清单存于 `services/daily-digest/main/`；看板只读原文。港美 IPO 通过 OpenD 查询近期名单，内地 IPO 暂由东方财富日历采集（保留北交所覆盖）；股票可用 OpenD 快照，FRED 指数/美债 API 需独立密钥，其他名单、市场范围和重点标记由用户在 `configs/local/daily-digest.toml` 维护；仅按日程展示，不实现投资分类、评级或申购判断。
 
-独立 IPO 盯盘由 `data/cibo.py` 采集港股发行与孖展数据，`data/ipo_valuation.py` 补充用户选定同行行情及汇率，`strategies/ipo_hk.py` 按喵喵规则评估，`notifications/ipo_watch.py` 负责日程、记录与推送。主配置沿用 `configs/local/ipo-hk.toml`，通过 `valuation_config` 引用 `configs/local/settings/hk-ipo.toml` 的统一 PE/PS；所有港股共用倍数，财报和发行数据仍逐股读取，不创建 Cibo 密钥配置。评估与原始资料在 `services/ipo-watch/main/evaluations.sqlite3`，原始响应保留 7 天，定时/手动发送评估摘要长期保留；通知队列在 `services/notifications/ipo-watch/`。均由 `runtime_paths.py` 定位。美股和 A 股复用日历采集入口，未提供本市场规则时记录待导入，不套用港股规则。启动见 [港股 IPO 手册](docs/runbooks/港股IPO.md)。
+独立 IPO 盯盘由 `data/cibo.py` 采集港股发行与孖展数据，`data/ipo_valuation.py` 补充用户选定同行行情及汇率，`strategies/ipo_hk.py` 按喵喵规则评估，`notifications/ipo_watch.py` 负责日程、记录与推送。主配置为 `configs/local/setting.toml` 的 `[ipo]`，统一 PE/PS 内联在 `[ipo.valuation]`；所有港股共用倍数，财报和发行数据仍逐股读取，不创建 Cibo 密钥配置。评估与原始资料在 `services/ipo-watch/main/evaluations.sqlite3`，原始响应保留 7 天，定时/手动发送评估摘要长期保留；通知队列在 `services/notifications/ipo-watch/`。均由 `runtime_paths.py` 定位。美股和 A 股复用日历采集入口，未提供本市场规则时记录待导入，不套用港股规则。启动见 [港股 IPO 手册](docs/runbooks/港股IPO.md)。
+
+看板共用 `monitoring/http.py` 与 `monitoring/html.py`，保留扫描、处置及成交明细；只读请求不启动采样器。
+
+共享文件写入、锁和 SQLite 连接使用 `storage.py`；每日通知及 IPO 通知共用 `notifications/jobs.py`，业务采集与通知内容各自保留。
+
+三个 TOML 配置由 `settings.py` 明确选择文件、读取指定节；不恢复多文件回退或隐式合并。`monitoring/performance.py` 提供按策略、环境、实例隔离的只读历史查询，`monitoring/services.py` 统一管理后台进程。重启沿用已安装的合约和结束时间。
 
 ## 模块边界
 
@@ -77,3 +83,6 @@
 - 方案保持简单有效，快速上线模拟盘验证，同时避免交易系统的重大设计缺陷；不使用防御性表达或过度防御性编程。
 - 套利看板顶部仅显示策略总盈亏，下方显示策略资金权益曲线（X 轴为时间，Y 轴为资金额），仅统计分配给该策略的资金；期现端口 18765，跨平台端口 18766，每日通知独立端口 18777。
 - 修改代码后，自动重启受影响的进程。
+- 测试类代码保持克制：优先覆盖关键业务逻辑、交易风险和已发现的缺陷，避免重复测试、机械复刻实现或为简单改动堆砌测试。
+
+每日/IPO 的 `--config` 选定业务文件，关联 API 使用同目录 `api.toml`，通知开关和保留期使用同目录 `setting.toml`。OpenD 的 `host`/`port` 放在 API 文件的 `[opend]`，Cibo 代理在 `[providers.cibo]`；历史评估不记录 API 凭据。

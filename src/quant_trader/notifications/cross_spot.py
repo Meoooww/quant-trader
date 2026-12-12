@@ -1,11 +1,9 @@
 """Publish cross-venue journal events to the same Pushover channel as the basis watcher."""
-from dataclasses import replace
 from decimal import Decimal
 import json
-import sqlite3
 import time
 
-from .config import build_service, load_settings
+from .config import build_service
 from .models import Notification
 from quant_trader.runtime_paths import PATHS
 
@@ -50,11 +48,8 @@ def btc_notice(record, retro=False):
 
 class CrossNotifications:
     def __init__(self, directory):
-        settings = load_settings()
-        if not settings:
-            raise ValueError("Pushover 未启用")
         self.directory = directory
-        self.service = build_service(replace(settings,database=PATHS.notices("cross-watch")))
+        self.service = build_service(PATHS.notices("cross-watch"))
         self.service.start()
 
     def publish(self, notice):
