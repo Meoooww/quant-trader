@@ -2,7 +2,7 @@
 
 ### 配置
 
-使用 [setting.toml](../../configs/local/setting.toml)，完整模板见 [configs/examples/setting.toml](../../configs/examples/setting.toml)。Cibo 公开接口无需注册或密钥；推送凭据位于同目录 `api.toml` 的 `[pushover]`，代理位于 `[providers.cibo].proxy`；`setting.toml` 只保存用户设定。
+使用 [setting.toml](../../configs/local/setting.toml)，完整模板见 [configs/examples/setting.toml](../../configs/examples/setting.toml)。Cibo 公开接口无需注册或密钥；推送凭据位于同目录 `api.toml` 的 `[pushover]`，Cibo 和推送统一使用该文件的全局代理配置 `[network].proxy`；`setting.toml` 只保存用户设定。
 
 `[ipo.watch]` 中设置 `enabled = true`，`send_time` 为每日推送时间，默认北京时间 `11:00`。`codes = []` 自动发现未来 31 天内预计上市的港股，逐只读取招股期，只评估尚未截止的事项；也可指定 `codes = ["06800"]`。运行中自动重读配置，已入队的当日消息不因改配置重发。
 
@@ -56,7 +56,7 @@ PE = {该股同行中位数}, PS = {该股同行中位数}
 
 ### 启动
 
-先开启本机代理（端口 `7890`），再在终端执行：
+先开启[本机代理](网络代理.md)，再在终端执行：
 
 ```bash
 cd /Users/a1-6/Documents/workplace/invest/quant-trader

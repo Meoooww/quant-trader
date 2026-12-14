@@ -83,6 +83,8 @@ var/
 
 应用配置位于 `configs/local/`：`setting.toml` 保存用户及策略设定，`daily-digest.toml` 保存每日通知，`api.toml` 保存接入配置。模板为 `configs/examples/` 下三个同名文件。`settings.section` 统一读取，消费方保留各自校验；缺少必需配置时报错，不回退到旧文件。环境变量凭据覆盖规则沿用原网关行为。
 
+外部 HTTP 客户端通过 `network.py` 统一使用 `api.toml` 的全局代理配置 `[network].proxy`。自动模式按进程共享已验证的代理，连接失败后下次请求重新识别，避免后台启动环境缺失或变化导致直连失败。代理只作用于对应 HTTP Session，本机 OpenD 和看板不受影响；不新增请求重试，特别是不重发结果未知的订单。币安 SDK 通过自有网关配置其共享 Session，不修改上游依赖。全局代理配置见[网络代理手册](runbooks/网络代理.md)。
+
 `PerformanceService.strategies()` 列出策略身份，`history(id, start=None, end=None)` 返回币种、原始本金、最新累计盈亏、估值状态和区间历史。身份包含策略/环境/实例；区间只裁剪历史，不重置本金或把当前汇总当成区间收益。各适配器沿用原账本，HTTP 层不采行情、不下单。当前接入期现、BTC 跨平台和 PAXG 纸上盘；NVDA 验证策略已退役，IPO 是评估服务而非成交策略，不展示虚构盈亏。
 
 所有看板共享 `/performance`、`/api/strategies`、`/api/performance?strategy=...&start=...&end=...`，时间单位为 Unix 毫秒。没有分配本金时仍返回累计盈亏历史，权益留空。
@@ -107,4 +109,4 @@ var/
 
 通知服务通过 `build_service(database, config)` 显式指定自己的持久队列，配置仅提供共享通道凭据和保留策略；不依赖已退役的 NVDA 账户别名。跨平台执行与历史估值通过 `cross_orders.movements` 共用成交现金流运算，后者仍要求手续费币种有估值依据。
 
-每日/IPO/mac备忘录的 `--config` 选定业务文件，关联 API 使用同目录 `api.toml`，通知总开关和默认类别保留期使用同目录 `setting.toml`。mac备忘录的过期秒数按用户要求独立放在 `daily-digest.toml` 的 `[mac_notes].retention_seconds`。OpenD 的 `host`/`port` 放在 API 文件的 `[opend]`，Cibo 代理在 `[providers.cibo]`；历史评估不记录 API 凭据。
+每日/IPO/mac备忘录的 `--config` 选定业务文件，关联 API 使用同目录 `api.toml`，通知总开关和默认类别保留期使用同目录 `setting.toml`。mac备忘录的过期秒数按用户要求独立放在 `daily-digest.toml` 的 `[mac_notes].retention_seconds`。OpenD 的 `host`/`port` 放在 API 文件的 `[opend]`，Cibo 统一使用全局代理配置 `[network].proxy`；历史评估不记录 API 凭据。

@@ -11,7 +11,7 @@ import sys
 import time
 
 from quant_trader.runtime_paths import PATHS, ROOT
-from quant_trader.settings import DEFAULT_CONFIG, DIGEST_CONFIG, API_CONFIG, section
+from quant_trader.settings import DEFAULT_CONFIG, DIGEST_CONFIG
 
 # name: launchd label suffix, runtime directory, log prefix, Python arguments
 SERVICES = {
@@ -44,7 +44,6 @@ def specification(name, args):
         if not 0 < args.days <= 60:
             raise ValueError("--days 需大于零且不超过 60")
         command += ["--until", str(int(time.time() + args.days * 86400)), "--contract", args.contract]
-        env["HTTPS_PROXY"] = section("okx.demo.network", API_CONFIG).get("proxy", "http://127.0.0.1:7890")
     if name in {"daily", "ipo", "mac-notes"}:
         command += ["--config", str(Path(args.config).resolve())]
     return dict(Label="local.quant-trader." + suffix, ProgramArguments=command,

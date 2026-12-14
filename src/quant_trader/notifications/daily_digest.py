@@ -13,6 +13,8 @@ from quant_trader.storage import database as connect_database
 from quant_trader.data.digest_quotes import PublicQuotes
 from quant_trader.data.ipo_calendar import OfflineIpos, PublicIpos, SOURCES
 from quant_trader.runtime_paths import PATHS
+from quant_trader.settings import section, table
+from quant_trader.network import http_session, load_proxy
 from .digest_config import load_digest
 from .models import Notification
 from .jobs import run_job
@@ -137,12 +139,20 @@ class OfflineQuotes:
         return None
 
 
+def _http_session(config):
+    table(section("daily_digest", config), {"proxy"}, "api.toml daily_digest")
+    return http_session(load_proxy("daily_digest", config))
+
+
 def perform(settings, service, args):
     with ExitStack() as stack:
-        reader = OfflineQuotes() if args.offline else PublicQuotes(config=Path(args.config).with_name("api.toml"))
+        api_config = Path(args.config).with_name("api.toml")
+        reader = OfflineQuotes() if args.offline else PublicQuotes(
+            session=_http_session(api_config), config=api_config)
         if not args.offline:
             stack.callback(reader.close)
-        ipo_reader = OfflineIpos() if args.offline else PublicIpos(config=Path(args.config).with_name("api.toml"))
+        ipo_reader = OfflineIpos() if args.offline else PublicIpos(
+            session=_http_session(api_config), config=api_config)
         stack.callback(ipo_reader.close)
         now = datetime.now(timezone.utc)
         if args.action == "ipo":

@@ -1,6 +1,7 @@
 """Read a five-level spot order book from Binance's public market data host."""
 from datetime import datetime, timezone
 from decimal import Decimal, InvalidOperation
+from .account import rest_client
 
 
 def _prices(levels):
@@ -20,18 +21,14 @@ def _prices(levels):
 
 def read_depth(symbol, api=None):
     try:
-        from binance_common.configuration import ConfigurationRestAPI
         from binance_common.errors import Error
         from binance_sdk_spot.rest_api.models.depth_response import DepthResponse
         from binance_sdk_spot.rest_api.models.enums import DepthSymbolStatusEnum
-        from binance_sdk_spot.spot import Spot
     except ModuleNotFoundError as exc:
         raise RuntimeError(f"缺少依赖 {exc.name}，请按 README-Biance.md 安装币安 SDK") from exc
 
     if api is None:
-        config = ConfigurationRestAPI(base_path="https://data-api.binance.vision",
-                                      timeout=5000, retries=0)
-        api = Spot(config_rest_api=config).rest_api
+        api = rest_client("https://data-api.binance.vision", "binance.public", timeout=5000)
     try:
         response = api.depth(
             symbol=symbol, limit=5, symbol_status=DepthSymbolStatusEnum.TRADING)

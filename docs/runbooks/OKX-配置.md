@@ -1,5 +1,5 @@
 
-
+https://www.okx.com/zh-hans
 同一个欧易账号可以进入模拟盘和实盘。每个环境分别创建一套凭据，每套包含 API Key、Secret Key 和创建时自己设置的 Passphrase。
 
 | 环境 | 网页版创建入口 |
@@ -12,7 +12,7 @@
 启用 IP 白名单：在这台 Mac 上运行下列命令，把返回的公网 IP 填入白名单。
 
    ```bash
-   curl --proxy http://127.0.0.1:7890 -fsS --max-time 10 https://www.okx.com/cdn-cgi/trace | awk -F= '$1=="ip" {print $2}'
+   PYTHONPATH=src ../.venv/bin/python -c 'from quant_trader.network import http_session,load_proxy; print(http_session(load_proxy("okx.demo.network")).get("https://www.okx.com/cdn-cgi/trace",timeout=10).text)' | awk -F= '$1=="ip" {print $2}'
    ```
 
 两处创建入口见[欧易 API 常见问题](https://www.okx.com/zh-hans/help/api-faq)。

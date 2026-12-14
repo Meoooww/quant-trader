@@ -7,6 +7,7 @@ import tomllib
 from uuid import uuid4
 
 import requests
+from quant_trader.network import http_session, load_proxy
 
 from quant_trader.execution.basis_ledger import Ledger, client_id
 from quant_trader.execution.basis_accounting import cross_spot_changes
@@ -44,7 +45,8 @@ def load_benchmark(path, expiry):
             data = tomllib.load(source)
     else:
         url = "https://www.treasurydirect.gov/TA_WS/securities/auctioned"
-        response = requests.get(url, params={"format":"json", "days":35}, timeout=15)
+        with http_session(load_proxy("providers.treasury")) as session:
+            response = session.get(url, params={"format":"json", "days":35}, timeout=15)
         response.raise_for_status()
         bills = [r for r in response.json() if r["securityType"]=="Bill" and
                  r["securityTerm"]==f"{weeks}-Week" and r.get("investmentRate")]

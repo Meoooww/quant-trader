@@ -7,7 +7,7 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 from uuid import uuid4
 
-import requests
+from quant_trader.network import http_session, load_proxy
 from quant_trader.storage import write_json as write
 
 from quant_trader.execution import cross_orders
@@ -201,8 +201,9 @@ def execute(record, venues, path):
 
 def public_paper(asset, qty, cost):
     def okx_book():
-        response = requests.get("https://www.okx.com/api/v5/market/books",
-                                params={"instId":asset+"-USDT","sz":"5"},timeout=4)
+        with http_session(load_proxy("okx.demo.network")) as session:
+            response = session.get("https://www.okx.com/api/v5/market/books",
+                                   params={"instId":asset+"-USDT","sz":"5"},timeout=4)
         response.raise_for_status()
         return response.json()["data"][0]
     books = capture({"okx":okx_book, "binance":lambda:read_depth(asset+"USDT")})

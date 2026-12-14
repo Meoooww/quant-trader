@@ -9,7 +9,7 @@ from zoneinfo import ZoneInfo
 
 
 from quant_trader.data.digest_quotes import PublicQuotes, Quote
-from quant_trader.notifications.daily_digest import queue_daily, run
+from quant_trader.notifications.daily_digest import _http_session, perform, queue_daily, run
 from quant_trader.notifications.digest_config import DigestSettings, Item, load_digest
 from quant_trader.notifications.service import NotificationService, WorkerAlreadyRunning
 from quant_trader.notifications.store import Store
@@ -44,6 +44,33 @@ class ConfigAndFormatTest(Case):
         for clock in ("25:00", "8:00", "08:00:01"):
             with self.subTest(clock=clock), self.assertRaises(ValueError):
                 self.config(f'send_time = "{clock}"\ntimezone = "Asia/Shanghai"')
+
+
+class DailyProxyTest(Case):
+    def test_preview_reads_selected_api_for_both_sources_on_every_run(self):
+        config = self.root / "api.toml"
+        args = SimpleNamespace(action="preview", offline=False, config=self.root / "daily-digest.toml")
+        env_proxy = "http://environment.invalid:7890"
+        for setting, expected in [("", env_proxy), ('proxy = ""', None),
+                                  ('proxy = "http://127.0.0.1:7890"', "http://127.0.0.1:7890")]:
+            config.write_text("[daily_digest]\n" + setting)
+            def inspect(settings, reader, now, ipo_reader):
+                for session in (reader.session, ipo_reader.session):
+                    route = session.merge_environment_settings("https://example.com", {}, False, True, None)
+                    self.assertEqual(route["proxies"].get("https"), expected)
+                return "preview"
+            with self.subTest(setting=setting), patch.dict("os.environ", {"HTTPS_PROXY": env_proxy}, clear=True), \
+                    patch("quant_trader.notifications.daily_digest.render_message", side_effect=inspect) as render, \
+                    patch("builtins.print"):
+                self.assertEqual(perform(BASE, None, args), 0)
+                render.assert_called_once()
+
+    def test_invalid_proxy_fails_before_fetching(self):
+        config = self.root / "api.toml"
+        for setting in ('proxy = true', 'proxy = "localhost:7890"', 'porxy = "http://localhost:7890"'):
+            config.write_text("[daily_digest]\n" + setting)
+            with self.subTest(setting=setting), self.assertRaises(ValueError):
+                _http_session(config)
 
 
 class PublicQuotesTest(unittest.TestCase):

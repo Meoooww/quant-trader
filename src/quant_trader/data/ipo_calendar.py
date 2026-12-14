@@ -6,6 +6,7 @@ import re
 import requests
 
 from quant_trader.settings import API_CONFIG
+from quant_trader.network import http_session
 from quant_trader.monitoring.runtime_log import get_logger
 from .opend import OpenD, OpenDQueryError
 
@@ -53,8 +54,8 @@ def day(value):
 
 
 class PublicIpos:
-    def __init__(self, session=None, opend=None, config=API_CONFIG):
-        self.session = session or requests.Session()
+    def __init__(self, session=None, opend=None, config=API_CONFIG, proxy=None):
+        self.session = session or http_session(proxy)
         self.opend = opend or OpenD(config=config)
 
     def _get(self, url, **kwargs):

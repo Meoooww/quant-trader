@@ -8,6 +8,7 @@ from quant_trader.strategies.ipo_config import positive
 from quant_trader.strategies.ipo_peers import nearest_peers, peer_median
 from .digest_quotes import PublicQuotes
 from .opend import OpenD
+from quant_trader.network import http_session
 
 
 def nullable_market_data(value):
@@ -25,10 +26,8 @@ class ValuationData:
     def __init__(self, settings, now, offline=False):
         self.settings, self.now, self.offline = settings, now, offline
         self.opend = OpenD(config=settings.api_config)
-        self.quotes = PublicQuotes(config=settings.api_config, opend=self.opend)
-        if settings.proxy:
-            self.quotes.session.trust_env = False
-            self.quotes.session.proxies.update({"http": settings.proxy, "https": settings.proxy})
+        self.quotes = PublicQuotes(config=settings.api_config, opend=self.opend,
+                                   session=http_session(settings.proxy))
         self.evidence = {}
         self._peer_cache = {}
 

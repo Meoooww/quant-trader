@@ -263,7 +263,7 @@ def perform(settings, service, args):
                 return reader
             client = resource(Cibo(proxy=settings.proxy)) if not args.replay else None
             market = resource(ValuationData(settings, now, offline=bool(args.replay)))
-            calendar = resource(PublicIpos(config=settings.api_config)) if not args.replay and any(m != "HK" for m in settings.markets) else None
+            calendar = resource(PublicIpos(config=settings.api_config, proxy=settings.proxy)) if not args.replay and any(m != "HK" for m in settings.markets) else None
             return collect(settings, client, market, now, calendar, args.replay)
         reports = Reports()
         if args.action == "preview":

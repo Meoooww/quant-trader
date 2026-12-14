@@ -1,4 +1,5 @@
 import requests
+from quant_trader.network import configure_proxy
 from ..models import DeliveryError
 
 
@@ -7,10 +8,7 @@ class PushoverChannel:
         self.token = token
         self.user = user
         self.device = device
-        self.transport = transport or requests.Session()
-        if proxy is not None:
-            self.transport.trust_env = False
-            self.transport.proxies.update({"http": proxy, "https": proxy} if proxy else {})
+        self.transport = configure_proxy(transport or requests.Session(), proxy)
 
     def send(self, notification):
         payload = {

@@ -5,6 +5,7 @@ import random
 import re
 import time
 from quant_trader.settings import API_CONFIG, section
+from quant_trader.network import http_session, load_proxy
 from concurrent.futures import ThreadPoolExecutor
 from decimal import ROUND_CEILING
 
@@ -41,6 +42,7 @@ class DemoGateway:
         self.signer.secret = os.getenv("OKX_DEMO_SECRET", "").encode()
         self.signer.passphrase = os.getenv("OKX_DEMO_PASSPHRASE", "")
         keys = section("okx.demo", API_CONFIG)
+        self.proxy = load_proxy("okx.demo.network", API_CONFIG)
         retries = keys.get("network", {}).get("account_config_retries", 3)
         if type(retries) is not int or not 0 <= retries <= 3:
             raise ValueError("[network] account_config_retries 需为 0 至 3 的整数")
@@ -56,8 +58,9 @@ class DemoGateway:
             if not (self.signer.key and self.signer.secret and self.signer.passphrase):
                 raise ValueError("请在本机设置 OKX_DEMO_KEY、OKX_DEMO_SECRET、OKX_DEMO_PASSPHRASE")
             self.signer.sign(req)
-        return requests.request(method, DEMO_REST_HOST+path, params=params, data=req.data,
-                                headers=req.headers, timeout=timeout, allow_redirects=False)
+        with http_session(self.proxy) as session:
+            return session.request(method, DEMO_REST_HOST+path, params=params, data=req.data,
+                                   headers=req.headers, timeout=timeout, allow_redirects=False)
 
     def api(self, route, params=None, body=None, private=True):
         method = "POST" if body is not None else "GET"

@@ -5,6 +5,7 @@ import re
 import time
 
 import requests
+from quant_trader.network import configure_proxy
 
 
 BASE_URL = "https://cibo.hk"
@@ -35,12 +36,8 @@ class IpoCandidate:
 
 
 class Cibo:
-    def __init__(self, session=None, proxy="", interval=2.1, sleep=time.sleep, clock=time.monotonic):
-        self.session = session or requests.Session()
-        if proxy:
-            # Explicit proxy also works in LaunchAgents without shell environment.
-            self.session.trust_env = False
-            self.session.proxies.update({"http": proxy, "https": proxy})
+    def __init__(self, session=None, proxy=None, interval=2.1, sleep=time.sleep, clock=time.monotonic):
+        self.session = configure_proxy(session or requests.Session(), proxy)
         self.interval, self.sleep, self.clock = interval, sleep, clock
         self.last_request = None
         self.responses = {}

@@ -10,7 +10,7 @@
 | --- | --- |
 | `setting.toml` | 策略参数、资金、风险阈值、IPO 估值与通知开关/保留期 |
 | `daily-digest.toml` | 每日通知的名单、时间、重点标记和小数位写在根部；独立的“mac备忘录”目标、时间和过期秒数写在 `[mac_notes]` |
-| `api.toml` | Binance/OKX 凭据、Pushover 通道、行情密钥、OpenD 主机/端口、Cibo 代理 |
+| `api.toml` | Binance/OKX 凭据、Pushover 通道、行情密钥、OpenD 主机/端口、[全局网络代理](docs/runbooks/网络代理.md) |
 
 初次安装可从 `configs/examples/` 复制同名模板；不要覆盖已有配置：
 

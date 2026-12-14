@@ -5,7 +5,7 @@ from decimal import Decimal, InvalidOperation
 import re
 from pathlib import Path
 from quant_trader.settings import API_CONFIG, DEFAULT_CONFIG, section as config_section, table, boolean, integer, string_list
-from urllib.parse import urlsplit
+from quant_trader.network import load_proxy
 from zoneinfo import ZoneInfo
 
 
@@ -99,9 +99,7 @@ def load_ipo(path=DEFAULT_CONFIG):
     markets = string_list(watch.get("markets", ["HK"]), "watch.markets", choices={"HK", "US", "CN"}, unique=True, nonempty=True)
     codes = string_list(watch.get("codes", []), "watch.codes", pattern=r"\d{5}", unique=True)
     api_config = Path(path).with_name("api.toml")
-    proxy = config_section("providers.cibo", api_config).get("proxy", "")
-    if not isinstance(proxy, str) or (proxy and (urlsplit(proxy).scheme not in {"http", "https"} or not urlsplit(proxy).hostname)):
-        raise ValueError("api.toml providers.cibo.proxy 必须是 HTTP 代理地址或空字符串")
+    proxy = load_proxy("providers.cibo", api_config) or ""
     days = integer(watch.get("days_ahead", 31), "days_ahead", 1, 90)
     poll = integer(watch.get("poll_seconds", 300), "poll_seconds", 30, 3600)
     rules = raw.get("stocks", {})
