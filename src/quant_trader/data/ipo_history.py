@@ -1,12 +1,13 @@
 """Append-only IPO evidence, independent of the original evaluation database."""
 from datetime import datetime, timezone
-from decimal import Decimal, InvalidOperation
+from decimal import Decimal
 from hashlib import sha256
 import json
 from pathlib import Path
 from uuid import uuid4
 from zoneinfo import ZoneInfo
 
+from quant_trader.validation import dec, reject_if
 from quant_trader.storage import database
 from quant_trader.data.cibo import source_date
 
@@ -24,20 +25,17 @@ def dumps(value):
 
 def stamp(value):
     at = datetime.fromisoformat(value) if isinstance(value, str) else value
-    if at.tzinfo is None:
-        raise ValueError("时间必须包含时区")
+    reject_if(at.tzinfo is None, "时间必须包含时区")
     return at.astimezone(timezone.utc).isoformat()
 
 
 def number(value):
-    if isinstance(value, bool) or value is None:
-        raise ValueError("缺少数值")
+    reject_if(isinstance(value, bool) or value is None, "缺少数值")
     try:
-        result = Decimal(str(value))
-    except InvalidOperation:
+        result = dec(value)
+    except ValueError:
         raise ValueError("数值无效") from None
-    if not result.is_finite() or result < 0:
-        raise ValueError("数值无效")
+    reject_if(result < 0, "数值无效")
     return result
 
 
@@ -50,39 +48,37 @@ def supply(prospectus, fx=None):
         final = detail.get("offer_price")
         price = number(final if final is not None else detail.get("price_upper"))
         shares = number(detail.get("global_shares"))
-        if price == 0 or shares == 0:
-            raise ValueError("价格或发售股数为零")
+        reject_if(price == 0 or shares == 0, "价格或发售股数为零")
         gross = price * shares
         result.update(global_hkd=gross, basis="最终定价" if final is not None else "招股上限")
         rows = prospectus.get("cornerstone") or []
-        if not rows and prospectus.get("has_cornerstone") not in (False, 0):
-            raise ValueError("基石资料未知")
+        reject_if(not rows and prospectus.get("has_cornerstone") not in (False, 0), "基石资料未知")
         locked = Decimal(0)
         for row in rows:
             origin = row.get("extraction_source")
             if origin and origin not in result["extraction_sources"]:
                 result["extraction_sources"].append(origin)
-            if row.get("lockup_months") is None or row.get("has_lockup_exception") not in (False, 0):
-                raise ValueError("基石锁定条件待核实")
-            if number(row["lockup_months"]) == 0:
-                continue
+            reject_if(row.get("lockup_months") is None or row.get("has_lockup_exception") not in (False, 0), "基石锁定条件待核实")
+            if number(row["lockup_months"]) == 0: continue
             currency = row.get("investment_currency")
             if currency != "HKD" and (fx or {}).get(currency, {}).get("rate") is None:
                 raise ValueError(f"缺少 {currency or '未知币种'} 兑港元汇率")
             rate = Decimal(1) if currency == "HKD" else number((fx or {}).get(currency, {}).get("rate"))
-            if rate == 0:
-                raise ValueError("基石汇率无效")
+            reject_if(rate == 0, "基石汇率无效")
             amount = number(row.get("investment_amount")) * rate
-            if amount == 0:
-                raise ValueError("基石认购额缺失或为零")
+            reject_if(amount == 0, "基石认购额缺失或为零")
             locked += amount
-        if locked > gross:
-            raise ValueError("锁定基石金额超过全球发售货值")
-        result.update(locked_hkd=locked, locked_ratio=locked / gross,
-                      non_cornerstone_hkd=gross - locked)
+        reject_if(locked > gross, "锁定基石金额超过全球发售货值")
+        result.update(locked_hkd=locked, locked_ratio=locked / gross, non_cornerstone_hkd=gross - locked)
     except (ValueError, TypeError, KeyError) as exc:
         result["errors"].append(str(exc))
     return result
+
+
+def issue_terms(code, prospectus):
+    detail = prospectus.get("details") or {}
+    return dict(name=prospectus.get("name") or code, start=day(detail.get("offer_period_start")),
+                end=day(detail.get("offer_period_end")), listing=day(prospectus.get("listing_date")))
 
 
 class History:
@@ -111,8 +107,7 @@ class History:
                     text TEXT NOT NULL, supersedes TEXT REFERENCES notes(id));
             """)
 
-    def connect(self):
-        return database(self.path, rows=True)
+    def connect(self): return database(self.path, rows=True)
 
     def meta(self, key, value=None):
         with self.connect() as db:
@@ -129,31 +124,27 @@ class History:
     def resolve(self, code=None, identifier=None):
         matches = [r for r in self.issues() if (not code or r["code"] == code)
                    and (not identifier or r["id"] == identifier)]
-        if len(matches) != 1:
-            raise ValueError("请指定唯一的 --code 或 --issue-id（同代码可能有多轮发行）")
+        reject_if(len(matches) != 1, "请指定唯一的 --code 或 --issue-id（同代码可能有多轮发行）")
         return matches[0]
 
     def record(self, code, prospectus, prediction, received_at, *, fx=None, origin="live"):
         received = stamp(received_at)
-        detail = prospectus.get("details") or {}
-        start = day(detail.get("offer_period_start"))
-        anchor = day(prospectus.get("prospectus_date")) or start
-        if not anchor:
-            raise ValueError("缺少招股开始日期，无法确认发行轮次")
+        terms = issue_terms(code, prospectus)
+        anchor = day(prospectus.get("prospectus_date")) or terms["start"]
+        fields = (terms["name"], terms["start"], terms["end"], terms["listing"])
+        reject_if(not anchor, "缺少招股开始日期，无法确认发行轮次")
         identifier = sha256(f"HK:{code}:{anchor}".encode()).hexdigest()[:20]
         errors = []
         with self.connect() as db:
             db.execute("INSERT OR IGNORE INTO issues(id,code,name,start,end,listing,first_seen) VALUES(?,?,?,?,?,?,?)",
-                       (identifier, code, prospectus.get("name") or code, start,
-                        day(detail.get("offer_period_end")), day(prospectus.get("listing_date")), received))
+                       (identifier, code, *fields, received))
             # Import terms chronologically so as-of exports retain the terms
             # known at that time, while the margin curve below stays latest-only.
             latest = db.execute("SELECT received_at FROM snapshots WHERE issue_id=? AND kind='prospectus' ORDER BY id DESC LIMIT 1",
                                 (identifier,)).fetchone()
             if not latest or received >= latest[0]:
                 db.execute("UPDATE issues SET name=?,start=?,end=?,listing=? WHERE id=?",
-                           (prospectus.get("name") or code, start, day(detail.get("offer_period_end")),
-                            day(prospectus.get("listing_date")), identifier))
+                           (*fields, identifier))
             self._snapshot(db, identifier, "prospectus", prospectus, received, origin)
             if fx is not None:
                 self._snapshot(db, identifier, "fx", fx, received, origin)
@@ -167,20 +158,16 @@ class History:
                 self._snapshot(db, identifier, "margin", {k: v for k, v in margin.items()
                                if k not in {"series", "broker_series", "forecast_series", "brokers"}
                                and not k.endswith("_json")}, received, origin)
-            groups = [("total", "", margin.get("series", [])),
-                      ("forecast", "", margin.get("forecast_series", []))]
-            groups += [("broker", b.get("name", ""), b.get("points", []))
-                       for b in margin.get("broker_series", [])]
+            groups = [("total", "", margin.get("series", [])), ("forecast", "", margin.get("forecast_series", []))]
+            groups += [("broker", b.get("name", ""), b.get("points", [])) for b in margin.get("broker_series", [])]
             for kind, broker, points in groups:
                 for point in points:
                     try:
                         source = stamp(point["observed_at"])
-                        if source > received:
-                            raise ValueError("源时间晚于接收时间")
+                        reject_if(source > received, "源时间晚于接收时间")
                         field = {"total": "realtime_funds_hkd", "broker": "funds_hkd", "forecast": "predicted_multiple"}[kind]
                         number(point.get(field))
-                        if kind == "broker" and not broker:
-                            raise ValueError("券商名称缺失")
+                        reject_if(kind == "broker" and not broker, "券商名称缺失")
                     except (ValueError, KeyError, TypeError) as exc:
                         errors.append(f"{kind}: {exc}")
                         continue
@@ -222,12 +209,8 @@ class History:
         for row in points:
             row["payload"] = json.loads(row["payload"])
             selected[(row["kind"], row["broker"], row["source_at"])] = row
-        if "prospectus" not in latest:
-            raise ValueError("该时点尚未取得此轮发行资料")
-        terms = latest["prospectus"]
-        detail = terms.get("details") or {}
-        issue.update(name=terms.get("name") or issue["code"], start=day(detail.get("offer_period_start")),
-                     end=day(detail.get("offer_period_end")), listing=day(terms.get("listing_date")))
+        reject_if("prospectus" not in latest, "该时点尚未取得此轮发行资料")
+        issue.update(issue_terms(issue["code"], latest["prospectus"]))
         return dict(issue=issue, as_of=limit, snapshots=snapshots, revisions=points,
                     points=list(selected.values()), latest=latest, notes=notes)
 
@@ -242,5 +225,3 @@ class History:
                        (uid, identifier, kind, source, stamp(event_at) if event_at else None,
                         stamp(datetime.now(timezone.utc)), text, supersedes))
         return uid
-
-

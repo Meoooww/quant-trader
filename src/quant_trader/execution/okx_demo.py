@@ -1,13 +1,10 @@
 """One-shot OKX demo decisions. A restart only queries the existing client order IDs."""
-from contextlib import contextmanager
-import fcntl
 from datetime import date, datetime, timezone
 from pathlib import Path
 import tomllib
 from uuid import uuid4
 
 import requests
-from quant_trader.network import http_session, load_proxy
 
 from quant_trader.execution.basis_ledger import Ledger, client_id
 from quant_trader.execution.basis_accounting import cross_spot_changes
@@ -16,7 +13,10 @@ from quant_trader.execution.basis_sizing import size_pair
 from quant_trader.execution.arbitrage_thresholds import residual_tolerance, within_tolerance
 from quant_trader.gateways.okx.basis_demo import DemoError, now_ms
 from quant_trader.runtime_paths import PATHS
-from quant_trader.strategies.btc_basis import DAY, dec, number, positive
+from quant_trader.market import DAY_MS
+from quant_trader.network import http_session, load_proxy
+from quant_trader.storage import locked
+from quant_trader.validation import dec, number, positive, reject_if
 
 
 DEMO_BUDGET_USD = dec("1000")
@@ -26,11 +26,9 @@ def account_fees(gateway, plan):
     result = {}
     for leg, inst_type in (("spot", "SPOT"), ("future", "FUTURES")):
         group = plan["rule_snapshot"][leg]["groupId"]
-        params = {"instType": inst_type, "groupId": group}
-        row = gateway.api("account/trade-fee", params)[0]
+        row = gateway.api("account/trade-fee", {"instType": inst_type, "groupId": group})[0]
         matches = [g for g in row["feeGroup"] if g["groupId"] == group]
-        if len(matches) != 1:
-            raise ValueError("无法确认该品种的手续费组")
+        reject_if(len(matches) != 1, "无法确认该品种的手续费组")
         result[leg+"_rate"] = number(abs(dec(matches[0]["taker"])))
         if leg == "future":
             result["delivery_rate"] = number(abs(dec(row["delivery"])))
@@ -39,7 +37,8 @@ def account_fees(gateway, plan):
 
 def load_benchmark(path, expiry):
     today = datetime.now(timezone.utc).date()
-    weeks = min((4,6,8,13,17,26,52), key=lambda w:abs(w*7-(expiry-now_ms())/DAY))
+    days = (expiry - now_ms()) / DAY_MS
+    weeks = min((4, 6, 8, 13, 17, 26, 52), key=lambda w: abs(w * 7 - days))
     if path:
         with Path(path).open("rb") as source:
             data = tomllib.load(source)
@@ -50,17 +49,14 @@ def load_benchmark(path, expiry):
         response.raise_for_status()
         bills = [r for r in response.json() if r["securityType"]=="Bill" and
                  r["securityTerm"]==f"{weeks}-Week" and r.get("investmentRate")]
-        if not bills:
-            raise ValueError("无法取得同期国库券结果，请用 --benchmark 提供公开报价")
+        reject_if(not bills, "无法取得同期国库券结果，请用 --benchmark 提供公开报价")
         row = max(bills, key=lambda r:r["competitiveAuctionCloseDate"])
         data = dict(rate=number(dec(row["investmentRate"])/100),rate_weeks=weeks,
                     rate_date=row["competitiveAuctionCloseDate"][:10],rate_source=url+" #"+row["cusip"])
     age = (today - date.fromisoformat(data["rate_date"])).days
     if not 0 <= age <= (35 if weeks==52 else 10) or data["rate_weeks"] != weeks or not data["rate_source"]:
         raise ValueError(f"请填写已公布的近期 {weeks} 周短债投资收益率及来源")
-    rate = dec(data["rate"])
-    if not 0 <= rate < 1:
-        raise ValueError("rate 使用年化小数")
+    reject_if(not 0 <= dec(data["rate"]) < 1, "rate 使用年化小数")
     return {k:data[k] for k in ("rate","rate_date","rate_weeks","rate_source")}
 
 
@@ -71,41 +67,33 @@ def prepare(gateway, contract=None):
     plan.update(account_fees(gateway,plan))
     leverage = gateway.api("account/leverage-info", {"instId":plan["contract"],"mgnMode":"isolated"})
     values = [r["lever"] for r in leverage if r["instId"]==plan["contract"] and r["mgnMode"]=="isolated"]
-    if len(values)!=1:
-        raise ValueError("无法确认合约逐仓杠杆")
+    reject_if(len(values)!=1, "无法确认合约逐仓杠杆")
     plan["leverage"] = number(positive(values[0]))
     plan["spot_baseline"] = acct["balance"].get("BTC",{}).get("cashBal") or "0"
     return plan, acct
 
 
 def ledger_for(uid):
-    if not str(uid).isdigit():
-        raise ValueError("OKX 未返回有效账户编号")
+    reject_if(not str(uid).isdigit(), "OKX 未返回有效账户编号")
     return Ledger(PATHS.basis_demo(uid))
 
 
 def opening(gateway, plan, acct, ledger, benchmark, *, benchmark_rates=None, deadline=None):
     scope = "OKX_DEMO/" + acct["uid"]
     active = ledger.active(scope)
-    if active:
-        raise ValueError(f"已有交易 {active}，请先用 sync 核对")
-    if acct["pending"] or acct["positions"]:
-        raise ValueError("该组合已有委托或合约持仓")
+    reject_if(active, f"已有交易 {active}，请先用 sync 核对")
+    reject_if(acct["pending"] or acct["positions"], "该组合已有委托或合约持仓")
     plan.update(benchmark_rates if benchmark_rates is not None else load_benchmark(benchmark,plan["expiry"]))
     fx = gateway.api("market/index-tickers", {"instId":"USDC-USD"}, private=False)[0]
-    if not 0 <= now_ms()-int(fx["ts"]) < 60000:
-        raise ValueError("USDC/USD 指数过期")
+    reject_if(not 0 <= now_ms()-int(fx["ts"]) < 60000, "USDC/USD 指数过期")
     spot, future = gateway.books(plan["spot"],plan["contract"])
     at = now_ms()
-    if deadline is not None and at >= deadline:
-        raise ValueError("本轮开仓时间已结束")
-    if not spot["asks"] or not future["bids"]:
-        raise ValueError("缺少可用盘口")
+    reject_if(deadline is not None and at >= deadline, "本轮开仓时间已结束")
+    reject_if(not spot["asks"] or not future["bids"], "缺少可用盘口")
     available = dec(acct["balance"].get("USDC",{}).get("availBal") or 0)
     budget = min(available, DEMO_BUDGET_USD / positive(fx["idxPx"]))
     plan.update(size_pair(plan, spot, future, budget, acct.get("fee_type")))
-    plan["budget_usd"] = number(DEMO_BUDGET_USD)
-    plan.update(execution="spot-first", available_cash=number(available),
+    plan.update(budget_usd=number(DEMO_BUDGET_USD), execution="spot-first", available_cash=number(available),
                 fx=number(positive(fx["idxPx"])),fx_source="OKX USDC-USD index",fx_ts=fx["ts"],
                 max_age_ms=3000,max_skew_ms=500,warn_ratio="1.5")
     trade = "demo-" + uuid4().hex
@@ -119,12 +107,9 @@ def opening(gateway, plan, acct, ledger, benchmark, *, benchmark_rates=None, dea
         return _reconcile(gateway, ledger, trade, manage=True)
 
 
-@contextmanager
 def execution_lock(ledger):
     # Both CLI and watch may reconcile the same trade. Serialize snapshot -> action.
-    with ledger.path.with_suffix(".execution.lock").open("a") as lock:
-        fcntl.flock(lock, fcntl.LOCK_EX)
-        yield
+    return locked(ledger.path.with_suffix(".execution.lock"), blocking=True)
 
 
 def reconcile(gateway, ledger, trade, *, manage=False):
@@ -145,37 +130,38 @@ def order_detail(gateway, inst, oid, leg, exchange_id):
         raise exc
 
 
-def _reconcile(gateway, ledger, trade, *, manage):
+def reconcile_orders(gateway, ledger, trade):
+    """Resolve previously recorded intents without submitting another order."""
     state = ledger.state(trade)
-    plan = state.plan
-    events = ledger.inspect(trade)["events"]
+    plan, events = state.plan, ledger.inspect(trade)["events"]
     acks = {e["data"]["oid"]: e["data"]["exchange_order_id"] for e in events if "exchange_order_id" in e["data"]}
     claims = {e["key"] for e in events if e["key"].startswith("dispatch:")}
     for oid, order in state.orders.items():
-        inst = plan["spot" if order["leg"]=="spot" else "contract"]
-        if order["status"] in ("filled","cancelled","rejected"):
+        if order["status"] in ("filled", "cancelled", "rejected"):
             continue
-        if (plan.get("execution") == "spot-first" or order.get("source") == "recovery") and "dispatch:"+oid not in claims:
+        spot = order["leg"] == "spot"
+        inst = plan["spot" if spot else "contract"]
+        requires_claim = plan.get("execution") == "spot-first" or order.get("source") == "recovery"
+        if requires_claim and "dispatch:" + oid not in claims:
             ledger.record(trade,"unsent:"+oid,"status",now_ms(),oid=oid,status="rejected",reason="发送前中断，未提交")
             continue
         try:
             row = order_detail(gateway, inst, oid, order["leg"], acks.get(oid))
         except (DemoError, requests.RequestException, TimeoutError) as exc:
             code = exc.code if isinstance(exc, DemoError) else type(exc).__name__
-            ledger.record(trade,"lookup-v2:"+oid+":"+code,"status",now_ms(),oid=oid,
-                          status="unknown",reason=code)
+            ledger.record(trade,"lookup-v2:"+oid+":"+code,"status",now_ms(),oid=oid, status="unknown",reason=code)
             continue
-        if (row["instId"]!=inst or row["clOrdId"]!=oid or row["side"]!=order["side"]
-            or dec(row["sz"])!=dec(order["qty"]) or row["tdMode"]!=(plan.get("spot_mode","cash") if order["leg"]=="spot" else "isolated")):
+        mode = plan.get("spot_mode", "cash") if spot else "isolated"
+        if (row["instId"] != inst or row["clOrdId"] != oid or row["side"] != order["side"]
+                or dec(row["sz"]) != dec(order["qty"]) or row["tdMode"] != mode):
             raise ValueError("交易所订单与本地意图不符")
         try:
-            fills = gateway.api("trade/fills-history", {"instType":"SPOT" if order["leg"]=="spot" else "FUTURES",
-                                                   "instId":inst,"ordId":row["ordId"]})
+            fills = gateway.api("trade/fills-history", {"instType": "SPOT" if spot else "FUTURES",
+                                                        "instId": inst, "ordId": row["ordId"]})
         except (DemoError, requests.RequestException, TimeoutError):
             continue
         for fill in sorted(fills,key=lambda f:int(f["ts"])):
-            if fill["ordId"]!=row["ordId"] or fill["instId"]!=inst or fill["side"]!=row["side"]:
-                raise ValueError("成交不属于本地委托")
+            reject_if(fill["ordId"]!=row["ordId"] or fill["instId"]!=inst or fill["side"]!=row["side"], "成交不属于本地委托")
             ledger.record(trade,"fill:"+inst+":"+fill["tradeId"],"fill",max(state.start,int(fill["ts"])),oid=oid,
                           px=fill["fillPx"],qty=fill["fillSz"],fee=number(-dec(fill["fee"])),
                           fee_ccy=fill["feeCcy"],exchange_trade_id=fill["tradeId"],exchange_ts=int(fill["ts"]))
@@ -185,13 +171,17 @@ def _reconcile(gateway, ledger, trade, *, manage):
             status = "unknown"
         ledger.record(trade,f"order:{oid}:{row['uTime']}:{status}","status",max(now_ms(),state.start),
                       oid=oid,status=status,reason=row.get("cancelSourceReason") or "")
+    return plan
+
+
+def _reconcile(gateway, ledger, trade, *, manage):
+    plan = reconcile_orders(gateway, ledger, trade)
     account_at = now_ms()
     acct = gateway.account(plan["spot"],plan["contract"])
     state = ledger.state(trade)
     raw_spot = dec(acct["balance"].get("BTC",{}).get("cashBal") or 0)-dec(plan["spot_baseline"])
     uid = ledger.inspect(trade)["scope"].removeprefix("OKX_DEMO/")
-    if acct.get("uid") != uid:
-        raise ValueError("无法确认跨策略账单所属账户")
+    reject_if(acct.get("uid") != uid, "无法确认跨策略账单所属账户")
     # Attribute known strategy flows even when unrelated changes happen to cancel out.
     external, bills = cross_spot_changes(gateway, uid, state.start, account_at)
     actual_spot = raw_spot - external
@@ -229,8 +219,7 @@ def _reconcile(gateway, ledger, trade, *, manage):
         detail = "正在核实原单，已暂停新开仓"
         if not uncertain and manage:
             action, detail = next_action(gateway, state, state.start + ENTRY_MS)
-        message = (f"账户现货变化 {number(actual_spot)} BTC，期货空头 {number(actual_short)} BTC，"
-                   f"净敞口 {number(exposure)} BTC。{detail}")
+        message = f"{observed}。{detail}"
         key = f"risk:{actual_spot}:{actual_short}:{len(state.orders)}:{detail}"
         ledger.record(trade, key, "risk", ts, message=message)
         if action:

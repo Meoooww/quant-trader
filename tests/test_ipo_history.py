@@ -165,6 +165,7 @@ class HistoryTest(Case):
              patch.object(watch, "queue", return_value=("already_queued", None)):
             watch.perform(settings, service, args)
         collect.assert_called_once()
+        self.assertEqual(json.loads((self.root / "status.json").read_text())["state"], "collecting")
 
     def test_collection_does_not_read_history_to_fetch_missing_candidates(self):
         self.store.record("00001", prospectus(), prediction(), AT)

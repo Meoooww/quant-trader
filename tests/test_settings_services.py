@@ -97,7 +97,9 @@ class SharedSettingsServiceTest(Case):
     def test_service_process_scan_matches_registered_worker_arguments(self):
         output = ("123 /usr/bin/python -m quant_trader ipo-watch watch --config configs/local/ipo.toml\n"
                   "456 /usr/bin/python -m unrelated ipo-watch watch\n"
+                  "457 /bin/sh -c /usr/bin/python -m quant_trader ipo-watch watch\n"
+                  "458 /usr/bin/caffeinate -i /usr/bin/python -m quant_trader.execution.cross_watch\n"
                   f"789 /usr/bin/python {services.ROOT / 'scripts/serve_daily_dashboard.py'}\n")
         result = SimpleNamespace(returncode=0, stdout=output, stderr="")
         with patch.object(services.subprocess, "run", return_value=result):
-            self.assertEqual(services._service_processes(), [(123, "ipo"), (789, "daily-dashboard")])
+            self.assertEqual(services._service_processes(), [(123, "ipo"), (458, "cross"), (789, "daily-dashboard")])

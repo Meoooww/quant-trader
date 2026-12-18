@@ -2,14 +2,12 @@
 from datetime import datetime, timezone
 from decimal import Decimal
 from .http import serve
-import json
-import signal
-from threading import Event
-import sqlite3
+import json, sqlite3
+from quant_trader.monitoring.runtime_log import stop_event
 
-from quant_trader.storage import database as connect_database
+from quant_trader.storage import database as connect_database, read_json
 from quant_trader.runtime_paths import PATHS
-from quant_trader.execution.cross_orders import entries
+from quant_trader.execution.cross_orders import entries, journal, paper_plan
 from quant_trader.monitoring import scan_history
 from quant_trader.monitoring.cross_performance import collect, read as read_performance
 from quant_trader.monitoring.html import table, page, performance
@@ -18,25 +16,17 @@ VENUES = {"okx": "OKX", "binance": "币安"}
 
 
 def stamp(value):
-    if not value:
-        return "—"
-    return datetime.fromisoformat(value).astimezone().strftime("%m-%d %H:%M:%S")
+    return datetime.fromisoformat(value).astimezone().strftime("%m-%d %H:%M:%S") if value else "—"
 
 
-def amount(value):
-    if value is None:
-        return "—"
-    return f"{Decimal(str(value)):.6f}"
+def amount(value): return "—" if value is None else f"{Decimal(str(value)):.6f}"
 
 
 def btc_rows():
     rows = []
-    for path in DATA.glob("*.json"):
-        trade = json.loads(path.read_text())
-        if trade.get("asset") != "BTC" or trade.get("mode") == "paper":
-            continue
-        plan = trade["plan"]
-        ts = trade["books"]["binance"]["received_at"]
+    for _, trade in journal(DATA):
+        if trade.get("asset") != "BTC" or trade.get("mode") == "paper": continue
+        plan, ts = trade["plan"], trade["books"]["binance"]["received_at"]
         source = "演练" if trade["mode"] == "drill" else ("自动" if trade.get("source") == "watch" else "手动")
         state = {"paired":"已配平","attention":"待核对","no_fill":"未成交"}.get(trade["state"],trade["state"])
         if trade.get("retained_spot"):
@@ -51,29 +41,25 @@ def btc_rows():
             recovery = isinstance(key, int)
             order = order or {}
             fills = order.get("fills",[])
-            qty = sum(Decimal(str(f[1])) for f in fills)
-            value = sum(Decimal(str(f[2])) for f in fills)
+            qty, value = sum(Decimal(str(f[1])) for f in fills), sum(Decimal(str(f[2])) for f in fills)
             fee = " / ".join(f"{format(Decimal(str(f[4])), 'f')} {f[3]}" for f in fills)
             row_ts = trade["recoveries"][key]["at"] if recovery else ts
             rows.append((row_ts, [stamp(row_ts),"恢复" if recovery else source,VENUES[plan[side]]+" "+label,
                           order.get("qty","—"), f"{value/qty:.2f}" if qty else "—",fee or "—",
                           state,net if key=="buy" else "—",
                           order.get("order","—")]))
-    rows.sort(key=lambda r:r[0],reverse=True)
-    return [r[1] for r in rows]
+    return [r for _, r in sorted(rows, key=lambda item: item[0], reverse=True)]
 
 
 def paper_rows():
     db = PATHS.paper_wallet
-    if not db.exists():
-        return []
+    if not db.exists(): return []
     with connect_database(db, readonly=True) as conn:
         if not conn.execute("SELECT 1 FROM sqlite_master WHERE name='trades'").fetchone():
             return []
         rows = []
         for ts, raw in conn.execute("SELECT ts,snapshot FROM trades ORDER BY id DESC LIMIT 100"):
-            trade = json.loads(raw)
-            plan = next(p for p in trade["plans"] if p["buy"] == trade["buy"])
+            plan = paper_plan(json.loads(raw))
             rows.append((stamp(ts),VENUES[plan["buy"]]+" 买 → "+VENUES[plan["sell"]]+" 卖",
                          plan["qty"],amount(plan["buy_avg"]),amount(plan["sell_avg"]),amount(plan["net"])))
         return rows
@@ -84,8 +70,7 @@ def performance_section(asset, label):
 
 
 def render():
-    status_path = PATHS.cross_watch / "status.json"
-    status = json.loads(status_path.read_text()) if status_path.exists() else {}
+    status = read_json(PATHS.cross_watch / "status.json", {})
     heartbeat = status.get("heartbeat")
     fresh = heartbeat and (datetime.now(timezone.utc)-datetime.fromisoformat(heartbeat)).total_seconds() < 90
     health = "运行中" if fresh and status.get("mode") == "running" else "心跳已停止或尚未收到"
@@ -123,12 +108,8 @@ def render():
     return page("跨平台套利", content, refresh=15)
 
 
-
 def main():
-    stop = Event()
-    for sig in (signal.SIGTERM, signal.SIGINT):
-        signal.signal(sig, lambda *_: stop.set())
-    serve(render, ("127.0.0.1", 18766), stop, collector=collect)
+    serve(render, ("127.0.0.1", 18766), stop_event(), collector=collect)
 
 
 if __name__ == "__main__":

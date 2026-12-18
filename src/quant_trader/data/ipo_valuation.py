@@ -4,6 +4,7 @@ from math import isfinite
 from types import SimpleNamespace
 from zoneinfo import ZoneInfo
 
+from quant_trader.validation import reject_if
 from quant_trader.strategies.ipo_config import positive
 from quant_trader.strategies.ipo_peers import nearest_peers, peer_median
 from .digest_quotes import PublicQuotes
@@ -13,12 +14,10 @@ from quant_trader.network import http_session
 
 def nullable_market_data(value):
     """SDK missing numeric fields are NaN; archive them as JSON null."""
-    if isinstance(value, float) and not isfinite(value):
-        return None
+    if isinstance(value, float) and not isfinite(value): return None
     if isinstance(value, dict):
         return {key: nullable_market_data(item) for key, item in value.items()}
-    if isinstance(value, list):
-        return [nullable_market_data(item) for item in value]
+    if isinstance(value, list): return [nullable_market_data(item) for item in value]
     return value
 
 
@@ -26,14 +25,11 @@ class ValuationData:
     def __init__(self, settings, now, offline=False):
         self.settings, self.now, self.offline = settings, now, offline
         self.opend = OpenD(config=settings.api_config)
-        self.quotes = PublicQuotes(config=settings.api_config, opend=self.opend,
-                                   session=http_session(settings.proxy))
-        self.evidence = {}
-        self._peer_cache = {}
+        self.quotes = PublicQuotes(config=settings.api_config, opend=self.opend, session=http_session(settings.proxy))
+        self.evidence, self._peer_cache = {}, {}
 
     def _peer_query(self, key, method, *args, **kwargs):
-        if self.offline:
-            raise ValueError("离线回放不获取同行行情")
+        reject_if(self.offline, "离线回放不获取同行行情")
         if key not in self.evidence:
             try:
                 data = nullable_market_data(self.opend.query(method, *args, **kwargs))
@@ -42,14 +38,12 @@ class ValuationData:
                 raise ValueError("富途同行数据获取失败：" + method) from exc
             self.evidence[key] = {"data": data, "collected_at": self.now.isoformat(), "source": "富途 OpenD"}
         record = self.evidence[key]
-        if "error" in record:
-            raise ValueError("富途同行数据获取失败：" + method)
+        reject_if("error" in record, "富途同行数据获取失败：" + method)
         return record["data"]
 
     def peer_cohort(self, code, target_cap, industry=None):
         key = (code, str(target_cap), industry)
-        if key in self._peer_cache:
-            return self._peer_cache[key]
+        if key in self._peer_cache: return self._peer_cache[key]
         owners = self._peer_query("owners:" + code, "get_owner_plate", [code])
         industries = {r["plate_code"]: r["plate_name"] for r in owners
                       if r.get("code") == code and r.get("plate_type") == "INDUSTRY"}
@@ -64,8 +58,7 @@ class ValuationData:
             if industry:
                 message += f"，Cibo 行业“{industry}”未能精确匹配富途目录"
             raise ValueError(message)
-        if len(industries) != 1:
-            raise ValueError("待确认行业：富途返回多个行业板块")
+        reject_if(len(industries) != 1, "待确认行业：富途返回多个行业板块")
         plate, name = next(iter(industries.items()))
         members = self._peer_query("members:" + plate, "get_plate_stock", plate)
         codes = sorted({r["code"] for r in members if r.get("stock_type") == "STOCK"
@@ -74,16 +67,13 @@ class ValuationData:
         for start in range(0, len(codes), 400):
             batch = codes[start:start + 400]
             snapshots = self._peer_query(f"snapshots:{plate}:{start}", "get_market_snapshot", batch)
-            if {r.get("code") for r in snapshots} != set(batch):
-                raise ValueError("同行行情缺失，无法完整按市值排序")
+            reject_if({r.get("code") for r in snapshots} != set(batch), "同行行情缺失，无法完整按市值排序")
             for row in snapshots:
                 try:
-                    if not row.get("equity_valid") or row.get("suspension"):
-                        raise ValueError("停牌或非有效股票行情")
+                    reject_if(not row.get("equity_valid") or row.get("suspension"), "停牌或非有效股票行情")
                     at = datetime.strptime(row["update_time"], "%Y-%m-%d %H:%M:%S").replace(tzinfo=ZoneInfo("Asia/Hong_Kong"))
                     self.check_time(at)
-                    if row.get("listing_date", "9999") > self.now.strftime("%Y-%m-%d"):
-                        raise ValueError("同行尚未上市")
+                    reject_if(row.get("listing_date", "9999") > self.now.strftime("%Y-%m-%d"), "同行尚未上市")
                     cap = positive(row.get("total_market_val"), "同行市值")
                 except (ValueError, KeyError, TypeError) as exc:
                     excluded.append({"code": row.get("code"), "reason": str(exc)})
@@ -97,8 +87,7 @@ class ValuationData:
                   "cibo_industry": industry, "target_market_cap": target_cap,
                   "selected": selected, "excluded": excluded, "universe_count": len(codes),
                   "peer_count": settings.get("peer_count", 10), "cap_ratio": settings.get("cap_ratio", 2)}
-        self._peer_cache[key] = result
-        self.evidence["peer_cohort:" + code] = result
+        self._peer_cache[key] = self.evidence["peer_cohort:" + code] = result
         return result
 
     def peer_multiple(self, code, target_cap, method, industry=None):
@@ -115,10 +104,8 @@ class ValuationData:
                 for row in page.get("stock_list", []):
                     values[row["symbol"]] = row.get("valuation_val")
                 cursor = page.get("next_key")
-                if cursor == "-1":
-                    break
-                if not cursor or cursor in seen:
-                    raise ValueError("同行 PS 分页不完整")
+                if cursor == "-1": break
+                reject_if(not cursor or cursor in seen, "同行 PS 分页不完整")
                 seen.add(cursor)
         value, used = peer_median(cohort["selected"], values, minimum=minimum)
         return value, {**cohort, "used": used, "valid_count": len(used), "multiple_basis": "TTM",
@@ -126,17 +113,14 @@ class ValuationData:
 
     def check_time(self, at):
         age = (self.now - at).total_seconds()
-        if not -60 <= age <= float(self.settings.quote_max_age_hours) * 3600:
-            raise ValueError("估值行情或汇率已过期")
+        reject_if(not -60 <= age <= float(self.settings.quote_max_age_hours) * 3600, "估值行情或汇率已过期")
 
     def snapshot(self, code):
-        if self.offline:
-            raise ValueError("离线回放不获取同行行情")
+        reject_if(self.offline, "离线回放不获取同行行情")
         key = "opend:" + code
         if key not in self.evidence:
             rows = self.opend.snapshot(code)
-            if len(rows) != 1 or rows[0].get("code") != code:
-                raise ValueError("同行行情代码不匹配")
+            reject_if(len(rows) != 1 or rows[0].get("code") != code, "同行行情代码不匹配")
             row = rows[0]
             at = datetime.strptime(row["update_time"], "%Y-%m-%d %H:%M:%S").replace(tzinfo=ZoneInfo("Asia/Shanghai"))
             self.check_time(at)
@@ -144,32 +128,25 @@ class ValuationData:
                                   "pe": str(row.get("pe_ratio")), "at": at.isoformat(), "source": "富途 OpenD"}
         return self.evidence[key]
 
-    def price(self, code):
-        return positive(self.snapshot(code)["price"], "同行股价")
+    def price(self, code): return positive(self.snapshot(code)["price"], "同行股价")
 
-    def pe(self, code):
-        return positive(self.snapshot(code)["pe"], "同行静态 PE")
+    def pe(self, code): return positive(self.snapshot(code)["pe"], "同行静态 PE")
 
     def fx(self, currency, rule):
-        if currency == "HKD":
-            return positive(1)
+        if currency == "HKD": return positive(1)
         if currency == "CNY" and "hkd_per_cny" in rule:
             at = datetime.fromisoformat(rule["fx_as_of"])
-            if at.tzinfo is None:
-                raise ValueError("fx_as_of 必须包含时区")
+            reject_if(at.tzinfo is None, "fx_as_of 必须包含时区")
             self.check_time(at)
             rate = positive(rule["hkd_per_cny"])
             self.evidence["manual:CNYHKD"] = {"rate": str(rate), "at": at.isoformat(), "source": "用户配置"}
             return rate
-        if self.offline:
-            raise ValueError("离线回放需配置 hkd_per_cny 及 fx_as_of")
-        if currency not in {"CNY", "USD"}:
-            raise ValueError("财报币种尚不支持换算")
+        reject_if(self.offline, "离线回放需配置 hkd_per_cny 及 fx_as_of")
+        reject_if(currency not in {"CNY", "USD"}, "财报币种尚不支持换算")
         key = currency + "HKD=X"
         if key not in self.evidence:
             quote = self.quotes.read(SimpleNamespace(provider="yahoo", symbol=key, category="fx", currency="HKD"), self.now)
-            if quote is None:
-                raise ValueError("汇率获取失败")
+            reject_if(quote is None, "汇率获取失败")
             self.check_time(quote.at)
             self.evidence[key] = {"rate": str(quote.price), "at": quote.at.isoformat(), "source": quote.source}
         return positive(self.evidence[key]["rate"])

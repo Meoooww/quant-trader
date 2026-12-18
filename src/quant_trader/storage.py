@@ -1,10 +1,7 @@
 """Shared durable file writes, exclusive locks and SQLite transactions."""
 from contextlib import closing, contextmanager
-import fcntl
-import json
-import os
+import fcntl, json, os, sqlite3
 from pathlib import Path
-import sqlite3
 
 def write_json(path, data):
     path = Path(path)
@@ -15,17 +12,16 @@ def write_json(path, data):
         os.fsync(stream.fileno())
     temp.replace(path)
 
-def acquire_lock(path):
+def acquire_lock(path, *, blocking=False):
     stream = Path(path).open("a")
     try:
-        fcntl.flock(stream, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        fcntl.flock(stream, fcntl.LOCK_EX if blocking else fcntl.LOCK_EX | fcntl.LOCK_NB)
     except BaseException:
         stream.close()
         raise
     return stream
 
-def locked(path):
-    return closing(acquire_lock(path))
+def locked(path, *, blocking=False): return closing(acquire_lock(path, blocking=blocking))
 
 @contextmanager
 def database(path, *, readonly=False, timeout=5, rows=False):
@@ -37,3 +33,11 @@ def database(path, *, readonly=False, timeout=5, rows=False):
         db.execute("PRAGMA foreign_keys=ON")
         with db:
             yield db
+
+
+def read_json(path, default=None):
+    try:
+        return json.loads(path.read_text())
+    except FileNotFoundError:
+        if default is None: raise
+        return default

@@ -1,5 +1,6 @@
 """Price equal quantities against both spot books, with fees in quote equivalent."""
-from quant_trader.strategies.btc_basis import dec, positive, sweep
+from quant_trader.market import sweep
+from quant_trader.validation import dec, positive
 
 
 def evaluate(books, fees, qty, rebalance):
@@ -25,8 +26,7 @@ def paper_fills(plan, rates, asset):
     """Independent scenarios with enough USDT and base inventory at each venue."""
     qty = plan["qty"]
     buy, sell = plan["buy"], plan["sell"]
-    cost = qty * plan["buy_avg"]
-    proceeds = qty * plan["sell_avg"]
+    cost, proceeds = qty * plan["buy_avg"], qty * plan["sell_avg"]
     # Paper model charges both fees in quote currency. Venue reports govern demo.
     return {buy: {asset: qty, "USDT": -cost * (1 + rates[buy]["buy"])},
             sell: {asset: -qty, "USDT": proceeds * (1 - rates[sell]["sell"])}}

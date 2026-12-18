@@ -11,15 +11,13 @@ def table(columns, rows, empty="暂无记录"):
 
 def performance(result, label, currency, chart_id="equity-chart"):
     heading = f"<h2>{escape(label)} · 策略总盈亏 · {currency}</h2>"
-    if result is None:
-        return f"<section>{heading}<strong>—</strong><p>等待首次权益估值。</p></section>"
+    if result is None: return f"<section>{heading}<strong>—</strong><p>等待首次权益估值。</p></section>"
     pnl = Decimal(result["pnl"])
     quality = " · 估值已过期" if result["stale"] else ""
     quality += " · 委托或成交待核对，暂按已记录成交估值" if result["pending"] else ""
     at = datetime.fromtimestamp(result["asof"] / 1000).strftime("%m-%d %H:%M:%S")
     summary = f'<section>{heading}<strong class="{"gain" if pnl >= 0 else "loss"}">{pnl:+,.4f}</strong><p>含手续费与持仓浮动盈亏 · 估值时间 {at}{quality}</p></section>'
-    if result["budget"] is None:
-        return summary + "<p>尚未配置独立本金，权益曲线待资金分配确定后展示。</p>"
+    if result["budget"] is None: return summary + "<p>尚未配置独立本金，权益曲线待资金分配确定后展示。</p>"
     note = "权益＝原始分配本金＋累计策略盈亏；重启不重置，历史空档不补造。"
     return summary + equity_chart(result["points"], result["budget"], chart_id=chart_id, currency=currency) + f"<p>{note}</p>"
 

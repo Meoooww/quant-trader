@@ -7,14 +7,12 @@ from quant_trader.storage import database as connect_database
 from quant_trader.runtime_paths import PATHS
 
 
-def database(asset):
-    return PATHS.scans({"BTC":"demo","PAXG":"paper"}[asset])
+def database(asset): return PATHS.scans({"BTC":"demo","PAXG":"paper"}[asset])
 
 
 def record(path, asset, qty, result, evidence=None):
     when = datetime.fromisoformat(result["at"])
-    day = when.astimezone().date().isoformat()
-    ts = int(when.timestamp()*1000)
+    day, ts = when.astimezone().date().isoformat(), int(when.timestamp()*1000)
     plans = result.get("plans", [])
     profitable = [p for p in plans if Decimal(str(p["limit_net"])) > 0]
     inventory = ("卖方现货库存不足","买方 USDT 不足","纸上库存不足")
@@ -35,8 +33,7 @@ def record(path, asset, qty, result, evidence=None):
                              (ts,asset,str(qty),result["action"],json.dumps(plans,default=str,ensure_ascii=False),
                               result.get("error") or ("五档深度不足" if result["action"]=="scan" and not plans else result.get("state")),
                               result.get("id"),json.dumps(evidence,default=str,ensure_ascii=False) if evidence else None))
-            if not ins.rowcount:
-                return
+            if not ins.rowcount: return
             filled = 0
             if result.get("id") and (result.get("state")=="paired" or result["action"]=="paper_fill"):
                 filled = db.execute("INSERT OR IGNORE INTO counted_fills VALUES(?,?)",(asset,str(result["id"]))).rowcount
@@ -50,8 +47,7 @@ def record(path, asset, qty, result, evidence=None):
 
 
 def today(path, asset):
-    if not path.exists():
-        return None
+    if not path.exists(): return None
     with connect_database(path, readonly=True, timeout=1) as db:
         if not db.execute("SELECT 1 FROM sqlite_master WHERE name='daily'").fetchone():
             return None

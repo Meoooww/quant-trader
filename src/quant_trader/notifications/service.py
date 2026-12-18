@@ -1,8 +1,6 @@
 from quant_trader.storage import acquire_lock
 from dataclasses import replace
-import sys
-import threading
-import time
+import sys, threading, time
 
 from quant_trader.monitoring.runtime_log import get_logger
 from .models import DeliveryError
@@ -14,14 +12,11 @@ class WorkerAlreadyRunning(RuntimeError):
 
 class NotificationService:
     def __init__(self, store, channels, max_attempts=5, *, retention=None):
-        self.store = store
-        self.channels = channels
-        self.max_attempts = max_attempts
+        self.store, self.channels, self.max_attempts = store, channels, max_attempts
         self.retention = dict(retention or {})
         self.logger = get_logger()
         self.stop_event = threading.Event()
-        self.threads = []
-        self.lock_file = None
+        self.threads, self.lock_file = [], None
 
     def report(self, code):
         self.logger.error("NOTIFICATION_DEGRADED %s", code)
@@ -29,8 +24,7 @@ class NotificationService:
 
     def publish(self, notification, *, related=()):
         try:
-            created = (self.store.enqueue(notification, self.channels, related=related) if related
-                       else self.store.enqueue(notification, self.channels))
+            created = self.store.enqueue(notification, self.channels, related=related)
         except Exception as exc:
             self.report(f"storage_{type(exc).__name__}")
             return False
@@ -40,8 +34,7 @@ class NotificationService:
         return created
 
     def start(self):
-        if self.lock_file is not None:
-            return
+        if self.lock_file is not None: return
         try:
             self.lock_file = acquire_lock(self.store.path.with_suffix(".lock"))
         except BlockingIOError:
@@ -50,8 +43,7 @@ class NotificationService:
         try:
             self.store.cleanup(time.time() - 14 * 86400)
             for channel in self.channels:
-                thread = threading.Thread(target=self._run, args=(channel,), daemon=True,
-                                          name=f"notify-{channel}")
+                thread = threading.Thread(target=self._run, args=(channel,), daemon=True, name=f"notify-{channel}")
                 self.threads.append(thread)
                 thread.start()
         except Exception:
@@ -59,37 +51,26 @@ class NotificationService:
             raise
 
     def process_once(self, channel, now=None):
-        fixed_clock = now is not None
-        now = time.time() if now is None else now
-        task = self.store.claim(channel, now, self.max_attempts)
-        if task is None:
-            return False
-        notification, attempts = task
-        self.logger.info("NOTIFICATION_ATTEMPT #%s channel=%s attempt=%s",
-                         notification.short_id, channel, attempts)
+        task = self.store.claim(channel, time.time() if now is None else now, self.max_attempts)
+        if task is None: return False
+        notice, attempts = task
+        self.logger.info("NOTIFICATION_ATTEMPT #%s channel=%s attempt=%s", notice.short_id, channel, attempts)
         try:
-            retention = (notification.retention_seconds if notification.retention_seconds is not None
-                         else self.retention.get(notification.category))
-            outbound = replace(notification, retention_seconds=retention or None)
-            receipt = self.channels[channel].send(outbound)
-        except DeliveryError as exc:
-            delay = min(5 * 2 ** (attempts - 1), 60)
-            finished_at = now if fixed_clock else time.time()
-            status = "pending" if exc.retryable and attempts < self.max_attempts else "failed"
-            self.store.finish(notification.event_id, channel, status, finished_at,
-                              error=exc.code, delay=delay)
-            self.logger.warning("NOTIFICATION_%s #%s channel=%s error=%s", status.upper(),
-                                notification.short_id, channel, exc.code)
-            if status == "failed":
-                self.report(f"{channel}_{exc.code}")
+            ttl = notice.retention_seconds if notice.retention_seconds is not None else self.retention.get(notice.category)
+            receipt = self.channels[channel].send(replace(notice, retention_seconds=ttl or None))
         except Exception as exc:
-            self.store.finish(notification.event_id, channel, "failed", now if fixed_clock else time.time(),
-                              error=type(exc).__name__)
-            self.report(f"{channel}_{type(exc).__name__}")
+            known = isinstance(exc, DeliveryError)
+            code = exc.code if known else type(exc).__name__
+            retry = known and exc.retryable and attempts < self.max_attempts
+            status = "pending" if retry else "failed"
+            self.store.finish(notice.event_id, channel, status, time.time() if now is None else now,
+                              error=code, delay=min(5 * 2 ** (attempts - 1), 60) if known else 0)
+            self.logger.warning("NOTIFICATION_%s #%s channel=%s error=%s", status.upper(), notice.short_id, channel, code)
+            if not retry:
+                self.report(f"{channel}_{code}")
         else:
-            self.store.finish(notification.event_id, channel, "accepted", now if fixed_clock else time.time(), receipt=receipt)
-            self.logger.info("NOTIFICATION_ACCEPTED #%s channel=%s receipt=%s",
-                             notification.short_id, channel, receipt)
+            self.store.finish(notice.event_id, channel, "accepted", time.time() if now is None else now, receipt=receipt)
+            self.logger.info("NOTIFICATION_ACCEPTED #%s channel=%s receipt=%s", notice.short_id, channel, receipt)
         return True
 
     def _run(self, channel):

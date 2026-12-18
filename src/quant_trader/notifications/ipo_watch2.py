@@ -6,28 +6,26 @@ from math import ceil
 from pathlib import Path
 from types import SimpleNamespace
 from uuid import uuid4
-from zoneinfo import ZoneInfo
-import csv
-import json
-import re
+import csv, json, re
 
 from quant_trader.data.cibo import Cibo
 from quant_trader.data.ipo_history import History, HK, day, dumps, stamp, supply
 from quant_trader.network import load_proxy, http_session
 from quant_trader.runtime_paths import PATHS
-from quant_trader.settings import IPO_CONFIG, section, table, boolean, integer, string_list
-from quant_trader.storage import database, write_json
-from .models import Notification
+from quant_trader.settings import Schedule, IPO_CONFIG, section, table, boolean, integer, string_list, schedule
+from quant_trader.storage import database, read_json, write_json
 from .jobs import run_job
 from . import digest_delivery
 
 
+IPO2 = digest_delivery.DailyNotice("ipo-watch2", "港股IPO2")
+
+
 def directory():
-    return PATHS.service("ipo-watch2", "main")
+    return PATHS.service(IPO2.name, "main")
 
 
-def history():
-    return History(directory() / "history.sqlite3")
+def history(): return History(directory() / "history.sqlite3")
 
 
 def sample_slot(now, settings):
@@ -37,30 +35,20 @@ def sample_slot(now, settings):
     return push if local >= push else push - timedelta(days=1)
 
 
-def collection_state(store):
-    path = store.path.parent / "collection.json"
-    if not path.exists():
-        return {}
-    return json.loads(path.read_text())
+def collection_state(store): return read_json(store.path.parent / "collection.json", {})
 
 
 def discovery_matches_slot(state, settings, slot):
     """A slot is complete only when its candidate list was actually refreshed."""
-    value = state.get("discovery_at")
-    if not isinstance(value, str):
-        return False
     try:
-        discovered_at = datetime.fromisoformat(value)
-    except ValueError:
+        discovered_at = datetime.fromisoformat(state.get("discovery_at"))
+    except (ValueError, TypeError):
         return False
     return discovered_at.tzinfo is not None and sample_slot(discovered_at, settings) == slot
 
 
 @dataclass(frozen=True)
-class Settings:
-    enabled: bool
-    send_time: time
-    timezone: ZoneInfo
+class Settings(Schedule):
     codes: tuple
     days_ahead: int
     proxy: str | None
@@ -71,12 +59,8 @@ class Settings:
 def load_settings(path=IPO_CONFIG):
     own = table(section("ipo_history", path), {"enabled"}, "ipo_history")
     watch = section("ipo.watch", path, required=True)
-    clock = watch.get("send_time", "11:00")
-    if not isinstance(clock, str) or not re.fullmatch(r"\d{2}:\d{2}", clock):
-        raise ValueError("ipo.watch.send_time 必须为 HH:MM")
     api = Path(path).with_name("api.toml")
-    return Settings(boolean(own.get("enabled", False), "ipo_history.enabled"), time.fromisoformat(clock),
-                    ZoneInfo(watch.get("timezone", "Asia/Shanghai")),
+    return Settings(boolean(own.get("enabled", False), "ipo_history.enabled"), *schedule(watch),
                     string_list(watch.get("codes", []), "ipo.watch.codes", pattern=r"\d{5}", unique=True),
                     integer(watch.get("days_ahead", 31), "ipo.watch.days_ahead", 1, 90),
                     load_proxy("providers.cibo", api), api)
@@ -84,8 +68,7 @@ def load_settings(path=IPO_CONFIG):
 
 def seed(store, source=None):
     """Take a consistent read-only backup before importing still-available raw responses."""
-    if store.meta("legacy_complete"):
-        return
+    if store.meta("legacy_complete"): return
     source = Path(source or PATHS.service("ipo-watch", "main") / "evaluations.sqlite3")
     backup = store.path.parent / "legacy-evaluations.sqlite3"
     if not source.exists():
@@ -98,9 +81,8 @@ def seed(store, source=None):
         temporary.replace(backup)
     with database(backup, readonly=True) as db:
         rows = db.execute("SELECT id,created_at,raw FROM reports WHERE raw IS NOT NULL ORDER BY created_at,id").fetchall()
-    for report_id, created, raw in rows:
-        if store.meta("legacy:" + report_id):
-            continue
+    for report_id, _, raw in rows:
+        if store.meta("legacy:" + report_id): continue
         payloads = json.loads(raw).get("cibo", {})
         for key, prospectus in payloads.items():
             match = re.fullmatch(r"/api/stocks/(\d{5})/prospectus", key)
@@ -123,11 +105,11 @@ def fetch_fx(prospectus, settings, at):
     from quant_trader.data.digest_quotes import PublicQuotes
     currencies = {r.get("investment_currency") for r in prospectus.get("cornerstone", [])}
     values = {}
-    if not currencies - {"HKD"}:
-        return values
+    currencies &= {"USD", "CNY"}
+    if not currencies: return values
     reader = PublicQuotes(session=http_session(settings.proxy), config=settings.api_config)
     try:
-        for currency in sorted(c for c in currencies if c in {"USD", "CNY"}):
+        for currency in sorted(currencies):
             item = SimpleNamespace(provider="yahoo", symbol=currency + "HKD=X", category="fx", currency="HKD")
             quote = reader.read(item, at)
             if quote and -60 <= (at - quote.at).total_seconds() <= 120 * 3600:
@@ -141,22 +123,19 @@ def collect(store, settings, now, *, client_factory=Cibo, fx_reader=fetch_fx, cl
     """Sample once per daily slot; the daily slot is also the push snapshot."""
     clock = clock or (lambda: datetime.now(timezone.utc))
     slot = sample_slot(now, settings)
-    slot_id = stamp(slot)
-    previous = collection_state(store)
-    if (previous.get("sample_slot") == slot_id
-            and discovery_matches_slot(previous, settings, slot)):
+    slot_id, previous = stamp(slot), collection_state(store)
+    if previous.get("sample_slot") == slot_id and discovery_matches_slot(previous, settings, slot):
         return previous
+    path = store.path.parent / "collection.json"
     state = dict(at=stamp(now), collected=0, errors=[], issue_ids=[])
-    write_json(store.path.parent / "collection.json", {**state, "state": "collecting"})
+    write_json(path, dict(state, state="collecting"))
     client = client_factory(proxy=settings.proxy)
     try:
         candidates = client.candidates(now.astimezone(HK).date(), settings.days_ahead, settings.codes)
-        state.update(discovery_at=stamp(clock()), discovery_ok=True,
-                     candidate_codes=[c.code for c in candidates])
-        write_json(store.path.parent / "collection.json", {**state, "state": "collecting"})
+        state.update(discovery_at=stamp(clock()), discovery_ok=True, candidate_codes=[c.code for c in candidates])
+        write_json(path, dict(state, state="collecting"))
         for candidate in candidates:
-            code = candidate.code
-            failures, prospectus, prediction = [], {}, {}
+            code, failures, prediction = candidate.code, [], {}
             try:
                 prospectus = client.prospectus(code)
                 try:
@@ -165,29 +144,26 @@ def collect(store, settings, now, *, client_factory=Cibo, fx_reader=fetch_fx, cl
                         failures.append("孖展历史为空")
                 except Exception as exc:
                     failures.append("孖展：" + type(exc).__name__)
-                at = clock()
-                fx = fx_reader(prospectus, settings, at)
+                fx = fx_reader(prospectus, settings, clock())
                 identifier, invalid = store.record(code, prospectus, prediction, clock(), fx=fx)
                 failures.extend(invalid)
                 state["collected"] += 1
                 state["issue_ids"].append(identifier)
             except Exception as exc:
                 failures.append("发行资料：" + type(exc).__name__)
-                identifier = None
-            if identifier:
+            else:
                 end = day(prospectus.get("details", {}).get("offer_period_end"))
                 tail = bool(end and now.astimezone(HK).date().isoformat() > end)
                 store.attempt(identifier, clock(), "; ".join(failures) or None, tail)
             if failures:
                 state["errors"].append(code + " " + "; ".join(failures))
-            write_json(store.path.parent / "collection.json", {**state, "state": "collecting", "code": code})
+            write_json(path, dict(state, state="collecting", code=code))
     except Exception as exc:
         state["errors"].append("新股列表：" + type(exc).__name__)
     finally:
         client.close()
-    if state.get("discovery_ok"):
-        state["sample_slot"] = slot_id
-    write_json(store.path.parent / "collection.json", state)
+    if state.get("discovery_ok"): state["sample_slot"] = slot_id
+    write_json(path, state)
     return state
 
 
@@ -199,8 +175,7 @@ def active(store, settings, now, issue_ids=None):
             and (not r["end"] or r["end"] >= today) and (not settings.codes or r["code"] in settings.codes)]
 
 
-def money(value):
-    return f"{value / Decimal(100000000):.4f}亿港元" if value is not None else "None"
+def money(value): return f"{value / Decimal(100000000):.4f}亿港元" if value is not None else "None"
 
 
 def render(records):
@@ -217,8 +192,7 @@ def render(records):
                       f"口径：{values['basis']}；采集：{issue.get('last_success') or '历史补录'}"
                       + ("\n待补：" + "；".join(values["errors"]) if values["errors"] else "")
                       + ("\n采集异常：" + issue["error"] if issue.get("error") else ""))
-    if not blocks:
-        return "暂无在招港股；已保存的历史资料继续保留。"
+    if not blocks: return "暂无在招港股；已保存的历史资料继续保留。"
     return "\n\n".join(blocks) + "\n\n供给按 Cibo 资料估算，非首日实际卖盘；基石资料可能由供应商模型抽取。"
 
 
@@ -231,7 +205,7 @@ def chart(records, destination):
     from matplotlib import dates, font_manager
     font = next((str(p) for p in (Path("/System/Library/Fonts/PingFang.ttc"),
                                  Path("/System/Library/Fonts/STHeiti Light.ttc")) if p.exists()), None)
-    prop = font_manager.FontProperties(fname=font) if font else font_manager.FontProperties()
+    prop = font_manager.FontProperties(fname=font)
     columns = 1 if len(records) <= 3 else 2
     rows = ceil(len(records) / columns)
     fig = Figure(figsize=(8 if columns == 1 else 12, max(3, rows * 2.7)), layout="constrained")
@@ -242,14 +216,12 @@ def chart(records, destination):
         times = [datetime.fromisoformat(p["source_at"]).astimezone(HK) for p in points]
         amounts = [float(p["payload"]["realtime_funds_hkd"]) / 1e8 for p in points]
         if points:
-            xs, ys = [], []
-            for index, (at, amount) in enumerate(zip(times, amounts)):
-                if index and (at - times[index - 1]).total_seconds() > 12 * 3600:
-                    xs.append(at)
-                    ys.append(float("nan"))
-                xs.append(at)
-                ys.append(amount)
-            ax.plot(xs, ys, color="#2073b8", linewidth=1.6)
+            series = []
+            for at, amount in zip(times, amounts):
+                if series and at - series[-1][0] > timedelta(hours=12):
+                    series.append((at, float("nan")))
+                series.append((at, amount))
+            ax.plot(*zip(*series), color="#2073b8", linewidth=1.6)
             ax.scatter(times[-1:], amounts[-1:], color="#2073b8", s=15)
             ax.text(0.02, 0.95, f"{amounts[-1]:.2f} 亿港元 · {times[-1]:%m-%d %H:%M} HKT",
                     transform=ax.transAxes, va="top", fontproperties=prop, fontsize=9)
@@ -286,19 +258,12 @@ def chart(records, destination):
     raise ValueError("孖展图超过 Pushover 5 MiB 限制")
 
 
-def notice_for(settings, now, body="", manual=None):
-    local = now.astimezone(settings.timezone)
-    identity = ["ipo-watch2", local.date().isoformat()] if manual is None else ["ipo-watch2", "manual", manual]
-    notice = Notification.create(identity, "港股IPO2", "", now=now.timestamp(), ttl=3600)
-    return replace(notice, body=body)
-
-
 def queue(store, settings, service, now, manual=None):
-    if manual is None and now.astimezone(settings.timezone).time() < settings.send_time:
+    local = now.astimezone(settings.timezone)
+    if manual is None and local.time() < settings.send_time:
         return "not_due", None
-    notice = notice_for(settings, now, manual=manual)
-    if service.store.rows(notice.event_id):
-        return "already_queued", notice
+    notice = IPO2.create(local, manual)
+    if service.store.rows(notice.event_id): return "already_queued", notice
     collection = collection_state(store)
     if manual is None and collection.get("sample_slot") != stamp(sample_slot(now, settings)):
         return "data_unavailable", None
@@ -306,16 +271,13 @@ def queue(store, settings, service, now, manual=None):
     records = [store.export(r["id"], now) for r in active(store, settings, now, issue_ids)]
     if not records and (not collection.get("discovery_ok") or collection.get("errors")):
         return "data_unavailable", None
-    notice = replace(notice, body=render(records))
-    if collection.get("errors"):
-        notice = replace(notice, body=notice.body + "\n采集异常：" + "；".join(collection["errors"]))
+    errors = "；".join(collection.get("errors") or ())
+    notice = replace(notice, body=render(records) + ("\n采集异常：" + errors if errors else ""))
     if records:
         path = directory() / "charts" / (notice.event_id + ".png")
         chart(records, path)
         notice = replace(notice, attachment_path=str(path.resolve()))
-    if not digest_delivery.publish(service, notice) and not service.store.rows(notice.event_id):
-        raise RuntimeError("IPO2 通知入队失败")
-    return "queued", notice
+    return digest_delivery.enqueue(service, notice)
 
 
 def perform(settings, service, args):
@@ -323,52 +285,49 @@ def perform(settings, service, args):
     seed(store)
     now = datetime.now(timezone.utc)
     if args.action in {"watch", "once"}:
-        write_json(directory() / "status.json", dict(at=stamp(now), state="collecting"))
+        write_json(store.path.parent / "status.json", dict(at=stamp(now), state="collecting"))
         collect(store, settings, now)
         now = datetime.now(timezone.utc)
     if args.action == "preview":
         records = [store.export(r["id"], now) for r in active(store, settings, now)]
         print(render(records))
-        if args.output and records:
-            print(chart(records, args.output))
+        if args.output and records: print(chart(records, args.output))
         return 0
     return queue(store, settings, service, now, uuid4().hex if args.action == "send" else None)
 
 
 def run(args):
+    if args.action in {"preview", "once", "watch", "send"}:
+        return run_job(IPO2.name, args, load_settings, perform, 60)
     store = history()
     if args.action == "status":
         for name in ("status.json", "collection.json"):
             path = directory() / name
-            if path.exists():
-                print(path.read_text())
+            if path.exists(): print(path.read_text())
         print(dumps(dict(issues=len(store.issues()), path=str(store.path))))
         return 0
-    if args.action in {"seed", "collect", "history", "export", "note"}:
-        if args.action == "seed":
-            seed(store)
-            print(dumps(dict(issues=len(store.issues()), backup=str(directory() / "legacy-evaluations.sqlite3"))))
-        elif args.action == "collect":
-            seed(store)
+    if args.action in {"collect", "seed"}:
+        seed(store)
+        if args.action == "collect":
             result = collect(store, load_settings(args.config), datetime.now(timezone.utc))
             print(dumps(result))
             return int(bool(result["errors"]))
-        else:
-            issue = store.resolve(args.code, args.issue_id)
-            if args.action == "note":
-                print(store.note(issue["id"], args.kind, args.source, args.text, args.event_time, args.supersedes))
-            else:
-                result = store.export(issue["id"], args.as_of)
-                if not args.output:
-                    print(dumps(result))
-                elif str(args.output).lower().endswith(".csv"):
-                    with Path(args.output).open("w", newline="") as stream:
-                        writer = csv.writer(stream)
-                        writer.writerow(["issue_id", "kind", "broker", "source_at", "first_seen", "origin", "payload"])
-                        for row in result["revisions"]:
-                            writer.writerow([row[k] if k != "payload" else dumps(row[k]) for k in
-                                             ("issue_id", "kind", "broker", "source_at", "first_seen", "origin", "payload")])
-                else:
-                    Path(args.output).write_text(dumps(result) + "\n")
+        print(dumps(dict(issues=len(store.issues()), backup=str(directory() / "legacy-evaluations.sqlite3"))))
         return 0
-    return run_job("ipo-watch2", args, load_settings, perform, 60)
+    if args.action in {"history", "export", "note"}:
+        uid = store.resolve(args.code, args.issue_id)["id"]
+        if args.action == "note":
+            print(store.note(uid, args.kind, args.source, args.text, args.event_time, args.supersedes))
+            return 0
+        result = store.export(uid, args.as_of)
+        if not args.output:
+            print(dumps(result))
+        elif Path(args.output).suffix.lower() == ".csv":
+            with Path(args.output).open("w", newline="") as stream:
+                fields = ("issue_id", "kind", "broker", "source_at", "first_seen", "origin", "payload")
+                writer = csv.DictWriter(stream, fields, extrasaction="ignore")
+                writer.writeheader()
+                writer.writerows(dict(r, payload=dumps(r["payload"])) for r in result["revisions"])
+        else:
+            Path(args.output).write_text(dumps(result) + "\n")
+        return 0

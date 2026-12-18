@@ -1,6 +1,5 @@
 """Per-session HTTP routing. Discovery never sends or retries a business request."""
-import re
-import subprocess
+import re, subprocess
 from threading import Lock
 from time import monotonic
 from urllib import request
@@ -12,8 +11,7 @@ from quant_trader.settings import API_CONFIG, section, table
 
 
 def _validate(proxy):
-    if not isinstance(proxy, str):
-        raise ValueError
+    if not isinstance(proxy, str): raise ValueError
     url = urlsplit(proxy)
     if (url.scheme not in {"http", "https"} or not url.hostname or url.path not in {"", "/"}
             or url.query or url.fragment or url.port == 0):
@@ -29,8 +27,7 @@ def load_proxy(name, config=API_CONFIG):
     if "proxy" not in settings:
         return None  # Legacy configurations without either setting.
     proxy = settings["proxy"]
-    if proxy in ("auto", ""):
-        return proxy
+    if proxy in ("auto", ""): return proxy
     try:
         return _validate(proxy)
     except ValueError:
@@ -81,8 +78,7 @@ def _usable(proxy, host):
 class _AutoProxy:
     def __init__(self):
         self.lock = Lock()
-        self.current = None
-        self.refresh_at = 0
+        self.current, self.refresh_at = None, 0
 
     def resolve(self, host):
         with self.lock:
@@ -90,24 +86,19 @@ class _AutoProxy:
                 seen = set()
                 for source in (_system_proxies, _local_proxies):
                     for proxy in source():
-                        if proxy in seen:
-                            continue
+                        if proxy in seen: continue
                         seen.add(proxy)
                         if proxy == self.current or _usable(proxy, host):
-                            self.current = proxy
-                            self.refresh_at = monotonic() + 60
+                            self.current, self.refresh_at = proxy, monotonic() + 60
                             return proxy
-                self.current = None
-                self.refresh_at = monotonic() + 2
-            if not self.current:
-                raise requests.exceptions.ProxyError("未找到可用代理，请检查系统代理或本机代理客户端")
+                self.current, self.refresh_at = None, monotonic() + 2
+            if not self.current: raise requests.exceptions.ProxyError("未找到可用代理，请检查系统代理或本机代理客户端")
             return self.current
 
     def invalidate(self, proxy):
         with self.lock:
             if proxy == self.current:
-                self.current = None
-                self.refresh_at = 0
+                self.current, self.refresh_at = None, 0
 
 
 _auto = _AutoProxy()
@@ -146,5 +137,4 @@ def configure_proxy(session, proxy):
     return session
 
 
-def http_session(proxy):
-    return configure_proxy(requests.Session(), proxy)
+def http_session(proxy): return configure_proxy(requests.Session(), proxy)

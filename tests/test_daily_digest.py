@@ -160,7 +160,7 @@ class DailyDeliveryTest(Case):
         args = SimpleNamespace(action="send", config="unused", offline=False,
                                notification_config=None, wait=3)
         sender = service or NotificationService(Store(self.path), {"pushover": self.channel})
-        with patch("quant_trader.notifications.daily_digest.load_digest",
+        with patch("quant_trader.notifications.daily_digest.load_settings",
                    return_value=replace(BASE, enabled=False, items=(STOCK, *extra_items))), \
              patch("quant_trader.notifications.jobs.build_service", return_value=sender), \
              patch.object(PublicQuotes, "read", return_value=Quote(Decimal(price), "USD", NOW, "Yahoo")) as read, \

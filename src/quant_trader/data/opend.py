@@ -9,8 +9,7 @@ class OpenDQueryError(RuntimeError):
 
 class OpenD:
     def __init__(self, context_factory=None, config=API_CONFIG):
-        self.context_factory = context_factory
-        self.config = config
+        self.context_factory, self.config = context_factory, config
         self.context = None
 
     def _connect(self):
@@ -33,15 +32,12 @@ class OpenD:
         # The SDK otherwise retries connection forever in its constructor.
         # Async connection + finite query-connect timeout bounds an offline OpenD.
         ret, data = getattr(self._connect(), method)(*args, **kwargs)
-        if ret != 0:
-            raise OpenDQueryError(f"{method}: {str(data)[:300]}")
+        if ret != 0: raise OpenDQueryError(f"{method}: {str(data)[:300]}")
         return data.to_dict("records") if hasattr(data, "to_dict") else data
 
-    def ipos(self, market):
-        return self.query("get_ipo_list", market)
+    def ipos(self, market): return self.query("get_ipo_list", market)
 
-    def snapshot(self, code):
-        return self.query("get_market_snapshot", [code])
+    def snapshot(self, code): return self.query("get_market_snapshot", [code])
 
     def close(self):
         if self.context is not None:

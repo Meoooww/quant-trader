@@ -1,34 +1,30 @@
 """Scheduled information only; lists and emphasis come entirely from config."""
 from contextlib import ExitStack
-from dataclasses import replace
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timezone
 from decimal import Decimal, ROUND_DOWN, localcontext
 from html import escape
-import json
 from pathlib import Path
 import sqlite3
-from uuid import uuid4
 
-from quant_trader.storage import database as connect_database
 from quant_trader.data.digest_quotes import PublicQuotes
 from quant_trader.data.ipo_calendar import OfflineIpos, PublicIpos, SOURCES
 from quant_trader.runtime_paths import PATHS
 from quant_trader.settings import section, table
 from quant_trader.network import http_session, load_proxy
-from .digest_config import load_digest
-from .models import Notification
+from .digest_config import load_digest as load_settings
 from .jobs import run_job
 from . import digest_delivery, ipo_digest
 
 
+DAILY = digest_delivery.DailyNotice("daily-digest", "每日通知", "daily_digest")
+
+
 def database():
-    return PATHS.notices("daily-digest")
+    return PATHS.notices(DAILY.name)
 
 
 def render_message(settings, reader, now, ipo_reader=None):
-    lines = []
-    manual_ipos = []
-    cache = {}
+    lines, manual_ipos, cache = [], [], {}
     for item in settings.items:
         prefix = "* " if item.focus else ""
         if item.category == "ipo":
@@ -47,72 +43,21 @@ def render_message(settings, reader, now, ipo_reader=None):
         # Avoid displaying negative zero after truncation.
         value = format(abs(rounded) if rounded == 0 else rounded, "f")
         lines.append(f"{prefix}{item.name}：{value}")
-    message = list(lines)
     if settings.ipo_calendar and settings.ipo_calendar.markets:
         snapshot = ipo_digest.collect(settings, ipo_reader, now)
-        rendered = ipo_digest.render(settings, snapshot, now, compact=True)
-        if rendered:
-            message.append(rendered)
-    message.extend(manual_ipos)
-    return "\n".join(message)
-
-
-def make_notice(settings, body, now):
-    local = now.astimezone(settings.timezone)
-    midnight = datetime.combine(local.date() + timedelta(days=1), datetime.min.time(), settings.timezone)
-    ttl = min(3600, midnight.timestamp() - now.timestamp())
-    notice = Notification.create(["daily-digest", local.date().isoformat()],
-                                 "每日通知", "", ttl=ttl, now=now.timestamp(), category="daily_digest")
-    return replace(notice, body=body)
+        if rendered := ipo_digest.render(settings, snapshot, now, compact=True):
+            lines.append(rendered)
+    return "\n".join(lines + manual_ipos)
 
 
 def queue_daily(settings, service, reader, now=None, force=False, ipo_reader=None):
-    live_clock = now is None
-    now = now or datetime.now(timezone.utc)
-    local = now.astimezone(settings.timezone)
-    if not settings.enabled:
-        return "disabled"
-    if not settings.has_content:
-        return "empty"
-    if not force and local.time() < settings.send_time:
-        return "not_due"
-    identity = make_notice(settings, "", now)
-    if service.store.rows(identity.event_id):
-        return "already_queued"
-    body = render_message(settings, reader, now, ipo_reader)
-    if live_clock:
-        now = datetime.now(timezone.utc)
-        if now.astimezone(settings.timezone).date() != local.date():
-            return "date_changed"
-    notice = make_notice(settings, body, now)
-    if digest_delivery.publish(service, notice):
-        return "queued"
-    if service.store.rows(notice.event_id):
-        return "already_queued"
-    raise RuntimeError("每日通知写入失败；尚未标记当日已发送")
+    state, _ = DAILY.queue_text(settings, service, lambda at: render_message(settings, reader, at, ipo_reader),
+                                lambda: now or datetime.now(timezone.utc), force=force)
+    return state
 
 
 def latest(path=None):
-    path = Path(path or database())
-    if not path.exists():
-        return None
-    # Dashboard/status never create a database or start a sender.
-    with connect_database(path, readonly=True, timeout=1) as db:
-        row = db.execute("SELECT payload FROM notifications ORDER BY created_at DESC LIMIT 1").fetchone()
-        if row is None:
-            return None
-        last = Notification(**json.loads(row[0]))
-        root = last.event_id.split(":", 1)[0]
-        parts = [Notification(**json.loads(r[0])) for r in db.execute(
-            "SELECT payload FROM notifications WHERE event_id=? OR event_id LIKE ? ORDER BY event_id",
-            (root, root + ":%"))]
-        notice = parts[0]
-        if len(parts) > 1:
-            notice = replace(notice, title="每日通知", body="".join(part.body for part in parts))
-        deliveries = db.execute(
-            "SELECT channel,status,error FROM deliveries WHERE event_id=? OR event_id LIKE ? ORDER BY event_id",
-            (root, root + ":%")).fetchall()
-    return notice, deliveries
+    return digest_delivery.latest(Path(path or database()), DAILY.title)
 
 
 def render_section(path=None):
@@ -123,8 +68,7 @@ def render_section(path=None):
         else:
             notice, deliveries = entry
             labels = {"pending": "待发送", "accepted": "推送服务已接受", "failed": "发送失败", "expired": "已过期"}
-            status = "；".join(labels.get(state, state) + (f"（{error}）" if error else "")
-                               for _, state, error in deliveries)
+            status = "；".join(labels.get(state, state) + (f"（{error}）" if error else "") for _, state, error in deliveries)
             content = (f"<p>{escape(notice.title)} · {escape(status)}</p>"
                        f'<pre style="white-space:pre-wrap;overflow-wrap:anywhere">{escape(notice.body)}</pre>')
     except (OSError, sqlite3.Error, ValueError, TypeError):
@@ -135,8 +79,7 @@ def render_section(path=None):
 
 
 class OfflineQuotes:
-    def read(self, item, now):
-        return None
+    def read(self, item, now): return None
 
 
 def _http_session(config):
@@ -147,42 +90,28 @@ def _http_session(config):
 def perform(settings, service, args):
     with ExitStack() as stack:
         api_config = Path(args.config).with_name("api.toml")
-        reader = OfflineQuotes() if args.offline else PublicQuotes(
-            session=_http_session(api_config), config=api_config)
+        reader = OfflineQuotes() if args.offline else PublicQuotes(session=_http_session(api_config), config=api_config)
         if not args.offline:
             stack.callback(reader.close)
-        ipo_reader = OfflineIpos() if args.offline else PublicIpos(
-            session=_http_session(api_config), config=api_config)
+        ipo_reader = OfflineIpos() if args.offline else PublicIpos(session=_http_session(api_config), config=api_config)
         stack.callback(ipo_reader.close)
         now = datetime.now(timezone.utc)
         if args.action == "ipo":
-            if not settings.ipo_calendar or not settings.ipo_calendar.markets:
-                return 2
+            if not settings.ipo_calendar or not settings.ipo_calendar.markets: return 2
             snapshot = ipo_digest.collect(settings, ipo_reader, now)
             print(ipo_digest.render(settings, snapshot, now, links=True))
             return int(any(r.status in {"partial", "unavailable"} for r in snapshot[2]))
         if args.action == "preview":
             print(render_message(settings, reader, now, ipo_reader) or "名单为空，不生成消息。")
             return 0
-        if args.action == "send":
-            if not settings.has_content:
-                return "empty", None
-            body = render_message(settings, reader, now, ipo_reader)
-            notice = replace(Notification.create(["daily-digest", "manual", uuid4().hex],
-                "每日通知", "", ttl=3600, category="daily_digest"), body=body)
-            if not digest_delivery.publish(service, notice) and not service.store.rows(notice.event_id):
-                raise RuntimeError("手动通知写入失败")
-            return "queued", notice
-        state = queue_daily(settings, service, reader, ipo_reader=ipo_reader)
-        notice = make_notice(settings, "", datetime.now(timezone.utc)) if state in {"queued", "already_queued"} else None
-        return state, notice
+        if args.action == "send" and not settings.has_content:
+            return "empty", None
+        return DAILY.queue_text(settings, service, lambda at: render_message(settings, reader, at, ipo_reader),
+                                lambda: datetime.now(timezone.utc), manual=args.action == "send")
 
 
 def run(args):
     if args.action == "status":
-        entry = latest()
-        print(entry[0].body if entry else "尚未生成每日通知。")
-        if entry:
-            print(json.dumps(entry[1], ensure_ascii=False))
+        digest_delivery.print_latest(database(), DAILY.title)
         return 0
-    return run_job("daily-digest", args, load_digest, perform, 15)
+    return run_job(DAILY.name, args, load_settings, perform, 15)

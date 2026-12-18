@@ -12,7 +12,7 @@ from quant_trader.execution.basis_watch import risk_alarm
 from quant_trader.execution.okx_demo import reconcile
 from quant_trader.gateways.okx.basis_demo import DemoError
 from quant_trader.runtime_paths import RuntimePaths
-from quant_trader.strategies.btc_basis import dec, number
+from quant_trader.validation import dec, number
 
 
 class RecoveryTests(Case):
@@ -107,6 +107,16 @@ class RecoveryTests(Case):
         msg = next(e["data"]["message"] for e in report["events"] if e["kind"]=="risk")
         self.assertIn("净敞口 -0.1 BTC",msg)
         self.g.order.assert_not_called()
+
+    def test_sizing_rounds_up_to_first_common_lot_on_different_grids(self):
+        self.p.update(spot_step="0.00003", spot_min="0.00013", btc_per_contract="0.0001",
+                      contract_step="0.2", contract_min="1", leverage="3", spot_rate="0.001")
+        # Common lot is 0.00006 BTC. The first pair above both minima requires three lots.
+        self.future["bids"] = [["62000", "1.8"]]
+        sized = size_pair(self.p, self.spot, self.future, "100", "1")
+        self.assertEqual((sized["qty"], sized["entry_block"]), ("0.00018", ""))
+        self.future["bids"] = [["62000", "1.7"]]
+        self.assertIn("深度不足", size_pair(self.p, self.spot, self.future, "100", "1")["entry_block"])
 
     def test_size_from_budget_and_depth_includes_btc_fee(self):
         self.p.update(spot_min="0.00001",spot_step="0.00000001",leverage="3",

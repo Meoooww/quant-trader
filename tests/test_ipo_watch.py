@@ -176,6 +176,18 @@ class DeliveryTest(Base):
         self.report["errors"] = []
         self.assertEqual(queue_report(self.settings, self.service, self.reports, self.fetch, NOW)[0], "queued")
 
+    def test_crossing_midnight_archives_without_consuming_the_next_day(self):
+        local = NOW.astimezone(self.settings.timezone).replace(hour=23, minute=59, second=59)
+        state, _ = queue_report(self.settings, self.service, self.reports, self.fetch, local,
+                                clock=lambda: local + timedelta(seconds=2))
+        self.assertEqual(state, "date_changed")
+        self.assertFalse(self.service.store.rows())
+        archived = latest_report(self.reports.path)
+        state, notice = queue_report(self.settings, self.service, self.reports, self.fetch, NOW + timedelta(days=1))
+        self.assertEqual(state, "queued")
+        self.assertNotEqual(archived["notification_id"], notice.event_id)
+        self.assertEqual(latest_report(self.reports.path)["notification_id"], notice.event_id)
+
     def test_raw_retention_and_summary_survives(self):
         original = self.reports.save(self.report, self.raw, "scheduled", NOW - timedelta(days=8))
         self.reports.save(self.report, self.raw, "preview", NOW)

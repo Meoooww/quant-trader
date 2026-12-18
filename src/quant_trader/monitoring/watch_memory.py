@@ -1,11 +1,6 @@
 """Record memory usage for the current watcher at scan boundaries."""
-import logging
+import logging, os, resource, subprocess, sys, time
 from logging.handlers import RotatingFileHandler
-import os
-import resource
-import subprocess
-import sys
-import time
 
 from quant_trader.runtime_paths import PATHS
 
@@ -22,13 +17,11 @@ class WatchMemory:
 
     def record(self, event, state):
         now = time.monotonic()
-        if event == "sample" and now < self.next_sample:
-            return
+        if event == "sample" and now < self.next_sample: return
         self.next_sample = now + 300
         pid = os.getpid()
         try:
-            rss = subprocess.check_output(["/bin/ps", "-p", str(pid), "-o", "rss="],
-                                         timeout=1, stderr=subprocess.DEVNULL)
+            rss = subprocess.check_output(["/bin/ps", "-p", str(pid), "-o", "rss="], timeout=1, stderr=subprocess.DEVNULL)
             current = f"{int(rss) / 1024:.1f}"
         except (OSError, ValueError, subprocess.SubprocessError):
             current = "unavailable"

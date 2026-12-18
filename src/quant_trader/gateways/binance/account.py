@@ -21,8 +21,7 @@ def rest_client(base_path, network, *, timeout=10000, **keys):
 def client(env, *, signed=True):
     keys = {}
     if signed:
-        if not CONFIG.is_file():
-            raise ValueError(f"请先配置 {CONFIG}")
+        if not CONFIG.is_file(): raise ValueError(f"请先配置 {CONFIG}")
         try:
             section = config_section("binance." + env, CONFIG)
         except tomllib.TOMLDecodeError:

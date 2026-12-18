@@ -1,24 +1,20 @@
 """Publish cross-venue journal events to the same Pushover channel as the basis watcher."""
 from decimal import Decimal
-import json
-import time
+import json, time
 
 from .config import build_service
 from .models import Notification
 from quant_trader.runtime_paths import PATHS
+from quant_trader.execution.cross_orders import journal, paper_plan
 
 
 def btc_notice(record, retro=False):
     state = record["state"]
-    if state not in ("paired", "attention"):
-        return None
+    if state not in ("paired", "attention"): return None
     plan = record["plan"]
     mode = "演练" if record["mode"] == "drill" else "模拟盘"
-    title = f"BTC 跨平台{mode} · " + ("双腿成交" if state == "paired" else "待核对")
-    if state == "paired" and record.get("retained_spot"):
-        title = f"BTC 跨平台{mode} · 留现货结束"
-    if retro:
-        title = "历史补发 · " + title
+    paired = "留现货结束" if record.get("retained_spot") else "双腿成交"
+    title = ("历史补发 · " if retro else "") + f"BTC 跨平台{mode} · {paired if state == 'paired' else '待核对'}"
     venue = {"okx":"OKX", "binance":"币安"}
     body = f'{venue[plan["buy"]]} 买 / {venue[plan["sell"]]} 卖，目标 {plan["qty"]} BTC'
     if state == "paired":
@@ -53,9 +49,7 @@ class CrossNotifications:
         self.service.start()
 
     def publish(self, notice):
-        if self.service.publish(notice):
-            return True
-        return bool(self.service.store.rows(notice.event_id))
+        return self.service.publish(notice) or bool(self.service.store.rows(notice.event_id))
 
     def collect(self, db):
         # Persist publication markers past the sender's normal 14-day retention.
@@ -65,28 +59,21 @@ class CrossNotifications:
             db.execute("INSERT INTO notify_cursor SELECT 0,? WHERE NOT EXISTS (SELECT 1 FROM notify_cursor)",
                        (time.time(),))
         paper_id, activated = db.execute("SELECT paper_id, activated FROM notify_cursor").fetchone()
-        for path in sorted(self.directory.glob("*.json")):
-            record = json.loads(path.read_text())
-            if record.get("asset") != "BTC" or record.get("mode") == "paper":
-                continue
+        for path, record in journal(self.directory):
+            if record.get("asset") != "BTC" or record.get("mode") == "paper": continue
             key = path.stem+"/"+record["state"]
             if record["state"] == "attention" and record.get("attention_reason"):
                 key += "/"+record["attention_reason"]
-            if db.execute("SELECT 1 FROM notified WHERE key=?", (key,)).fetchone():
-                continue
+            if db.execute("SELECT 1 FROM notified WHERE key=?", (key,)).fetchone(): continue
             notice = btc_notice(record,retro=path.stat().st_mtime < activated and record["state"] == "paired")
             if notice and self.publish(notice):
                 with db:
                     db.execute("INSERT OR IGNORE INTO notified VALUES (?)",(key,))
-        if not db.execute("SELECT 1 FROM sqlite_master WHERE name='trades'").fetchone():
-            return
+        if not db.execute("SELECT 1 FROM sqlite_master WHERE name='trades'").fetchone(): return
         for row_id, raw in db.execute("SELECT id,snapshot FROM trades WHERE id>? ORDER BY id",(paper_id,)):
-            trade = json.loads(raw)
-            plan = next(p for p in trade["plans"] if p["buy"] == trade["buy"])
+            plan = paper_plan(json.loads(raw))
             body = f'{plan["buy"]} 买 / {plan["sell"]} 卖 {plan["qty"]} PAXG\n净损益 {Decimal(plan["net"]):+.6f} USDT'
-            notice = Notification.create(["cross-spot","PAXG-paper",row_id],"PAXG 跨平台 · 纸上成交",body,
-                                         category="trade")
-            if not self.publish(notice):
-                break
+            notice = Notification.create(["cross-spot","PAXG-paper",row_id],"PAXG 跨平台 · 纸上成交",body, category="trade")
+            if not self.publish(notice): break
             with db:
                 db.execute("UPDATE notify_cursor SET paper_id=?",(row_id,))

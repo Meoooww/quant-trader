@@ -5,13 +5,11 @@ from .ipo_config import positive
 
 
 def nearest_peers(rows, target_cap, *, exclude, count=10, cap_ratio=2):
-    target = positive(target_cap, "新股发行市值")
-    ratio_limit = positive(cap_ratio, "市值倍数范围")
+    target, ratio_limit = positive(target_cap, "新股发行市值"), positive(cap_ratio, "市值倍数范围")
     candidates = {}
     for row in rows:
         code = row.get("symbol", "")
-        if code == exclude or not code.startswith("HK."):
-            continue
+        if code == exclude or not code.startswith("HK."): continue
         try:
             cap = positive(row.get("market_cap"), "同行市值")
         except ValueError:
@@ -32,6 +30,5 @@ def peer_median(selected, values, *, minimum=3):
         except ValueError:
             continue
         valid.append({"code": code, "multiple": multiple})
-    if len(valid) < minimum:
-        raise ValueError(f"同规模有效同行不足 {minimum} 家（实际 {len(valid)} 家）")
+    if len(valid) < minimum: raise ValueError(f"同规模有效同行不足 {minimum} 家（实际 {len(valid)} 家）")
     return median(row["multiple"] for row in valid), valid

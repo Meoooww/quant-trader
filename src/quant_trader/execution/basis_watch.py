@@ -1,18 +1,14 @@
 """Supervised, bounded OKX demo monitor; state survives restarts."""
-import argparse
-from quant_trader.storage import acquire_lock, write_json as save
-import json
-import os
-import signal
-import threading
-import time
+import argparse, json, os, threading, time
+from quant_trader.validation import reject_if
+from quant_trader.storage import acquire_lock, read_json, write_json as save
 
 
 from quant_trader.execution.okx_demo import ledger_for, load_benchmark, opening, prepare, reconcile
 from quant_trader.execution.watch_equity import snapshot
 from quant_trader.execution.basis_recovery import ESCALATION_MS
 from quant_trader.gateways.okx.basis_demo import DemoGateway, now_ms
-from quant_trader.monitoring.runtime_log import setup
+from quant_trader.monitoring.runtime_log import setup, stop_event
 from quant_trader.monitoring.okx_dashboard import serve_until_stopped
 from quant_trader.monitoring.okx_page import render
 from quant_trader.monitoring.watch_memory import WatchMemory
@@ -33,20 +29,15 @@ def pending_notifications(ledger, service):
 
 class Watch:
     def __init__(self, gateway, service, state, until, contract):
-        self.gateway = gateway
-        self.service = service
+        self.gateway, self.service = gateway, service
         self.state = state
-        self.until = until
-        self.contract = contract
-        self.rates = None
-        self.refresh_at = 0
+        self.until, self.contract = until, contract
+        self.rates, self.refresh_at = None, 0
 
     def tick(self):
         uid = self.gateway.api("account/config")[0]["uid"]
-        if uid != self.state.setdefault("uid", uid):
-            raise ValueError("模拟账户发生变化，请核对配置")
-        ledger = ledger_for(uid)
-        scope = "OKX_DEMO/" + uid
+        reject_if(uid != self.state.setdefault("uid", uid), "模拟账户发生变化，请核对配置")
+        ledger, scope = ledger_for(uid), "OKX_DEMO/" + uid
         current = now_ms()
         trade = ledger.active(scope)
         if (not trade or self.state.get("mode") in ("holding","holding_tail")) and current >= self.state.get("next_equity",0):
@@ -63,18 +54,15 @@ class Watch:
             return "paused", self.state["pause"]
         else:
             plan, acct = prepare(self.gateway, self.contract)
-            if acct["uid"] != uid:
-                raise ValueError("模拟账户不一致")
+            reject_if(acct["uid"] != uid, "模拟账户不一致")
             if now_ms() >= self.refresh_at:
                 self.rates = load_benchmark(None, plan["expiry"])
                 self.refresh_at = now_ms() + 3600000
             report = opening(self.gateway,plan,acct,ledger,None,benchmark_rates=self.rates,deadline=self.until)
         pending_notifications(ledger, self.service)
-        self.state["trade"] = report["id"]
-        self.state["edge_usd"] = report["decision"].get("edge_usd")
+        self.state.update(trade=report["id"], edge_usd=report["decision"].get("edge_usd"))
         reason = report["decision"]["reason"]
-        if reason:
-            return ("unfunded" if "模拟账户可用" in reason else "scanning"), reason
+        if reason: return ("unfunded" if "模拟账户可用" in reason else "scanning"), reason
         position = report["position"]
         checks = [e["data"] for e in report["events"] if e["kind"]=="reconcile" and "matches" in e["data"]]
         if checks and checks[-1].get("residual_accepted"):
@@ -84,8 +72,7 @@ class Watch:
         if position["pending"] or position["exposure_btc"] or (checks and (not checks[-1]["matches"] or checks[-1]["pending"])):
             risk = next((e["data"]["message"] for e in reversed(report["events"]) if e["kind"] == "risk"), "正在核对交易所敞口")
             return "attention", f"{risk} · {report['id']}"
-        if position["settlement"]:
-            return "closed", f"交易 {report['id']} 已结清"
+        if position["settlement"]: return "closed", f"交易 {report['id']} 已结清"
         return "holding", f"持有 {position['short_btc']} BTC 配对仓位"
 
 
@@ -93,8 +80,7 @@ def risk_alarm(ledger, uid, service, current):
     # This timer runs separately from potentially slow REST requests.
     with ledger.connection() as db:
         trade = db.execute("SELECT id,start FROM trades WHERE scope=? AND active=1", ("OKX_DEMO/"+uid,)).fetchone()
-        if not trade:
-            return
+        if not trade: return
         last = db.execute("SELECT data FROM events WHERE trade=? AND kind='reconcile' AND json_type(data,'$.matches') IS NOT NULL ORDER BY seq DESC LIMIT 1", (trade["id"],)).fetchone()
         start = trade["start"]
         if last:
@@ -149,15 +135,13 @@ def main():
     log = setup()
     service = build_service(PATHS.notices("basis-watch"))
     service.start()
-    stop = threading.Event()
-    for sig in (signal.SIGINT,signal.SIGTERM):
-        signal.signal(sig,lambda *_: stop.set())
-    state = json.loads(STATUS.read_text()) if STATUS.exists() else {}
+    stop = stop_event()
+    state = read_json(STATUS, {})
     if state.get("until") != args.until or state.get("contract") != args.contract:
         state = dict(until=args.until,contract=args.contract,cycles=0,errors=0)
     request = DIRECTORY/"resume.json"
     if request.exists():
-        expected = json.loads(request.read_text())
+        expected = read_json(request)
         if (state.get("pause") and all(expected.get(k) == state.get(k) for k in ("uid","trade","until","pause"))
                 and not ledger_for(state["uid"]).active("OKX_DEMO/"+state["uid"])):
             state.pop("pause")
@@ -174,8 +158,7 @@ def main():
         while not stop.is_set():
             try:
                 mode, detail = watch.tick()
-                state["errors"] = 0
-                state["last_success"] = int(time.time())
+                state["errors"], state["last_success"] = 0, int(time.time())
                 state["cycles"] += 1
             except Exception as exc:
                 state["errors"] += 1
@@ -191,8 +174,7 @@ def main():
             if mode=="finished":
                 # Give the background sender time to deliver the final notice.
                 for _ in range(15):
-                    if not any(r["status"]=="pending" for r in service.store.rows()):
-                        break
+                    if not any(r["status"]=="pending" for r in service.store.rows()): break
                     stop.wait(1)
                 break
             active = state.get("uid") and ledger_for(state["uid"]).active("OKX_DEMO/"+state["uid"])

@@ -1,5 +1,5 @@
 
-https://www.okx.com/zh-hans
+https://www.okx.com/zh-hans/trade-spot
 同一个欧易账号可以进入模拟盘和实盘。每个环境分别创建一套凭据，每套包含 API Key、Secret Key 和创建时自己设置的 Passphrase。
 
 | 环境 | 网页版创建入口 |

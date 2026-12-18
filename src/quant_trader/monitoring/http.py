@@ -1,7 +1,6 @@
 """Common local HTTP transport; history reads never start a trading service."""
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-import json
-import sqlite3
+import json, sqlite3
 from threading import Event, Thread
 from urllib.parse import parse_qs, urlsplit
 
@@ -29,9 +28,6 @@ def serve(render, address, stop=None, collector=None):
 
 
 class DashboardHandler(BaseHTTPRequestHandler):
-    def page(self):
-        raise NotImplementedError
-
     def do_GET(self):
         route = urlsplit(self.path)
         params = parse_qs(route.query)
@@ -40,38 +36,28 @@ class DashboardHandler(BaseHTTPRequestHandler):
             strategy = params.get("strategy", [None])[0]
             if route.path == "/":
                 body = self.page()
-                if body is None:
-                    raise ValueError("尚无看板数据")
+                if body is None: raise ValueError("尚无看板数据")
             elif route.path == "/performance":
                 body = render_performance(strategy)
-            elif route.path in ("/api/strategies", "/api/performance"):
-                service = PerformanceService()
-                if route.path == "/api/strategies":
-                    data = service.strategies()
-                else:
-                    if not strategy:
-                        self.send_error(400, "strategy is required")
-                        return
-                    try:
-                        bounds = {key: int(params[key][0]) for key in ("start", "end") if key in params}
-                        if any(v < 0 for v in bounds.values()) or bounds.get("start", 0) > bounds.get("end", float("inf")):
-                            raise ValueError
-                    except ValueError:
-                        self.send_error(400, "invalid time range")
-                        return
-                    data = service.history(strategy, **bounds)
-                body = json.dumps(data, ensure_ascii=False)
-                content_type = "application/json; charset=utf-8"
+            elif route.path == "/api/strategies":
+                body = PerformanceService().strategies()
+            elif route.path == "/api/performance":
+                if not strategy: return self.send_error(400, "strategy is required")
+                try:
+                    bounds = {key: int(params[key][0]) for key in ("start", "end") if key in params}
+                    PerformanceService.validate_range(**bounds)
+                except ValueError:
+                    return self.send_error(400, "invalid time range")
+                body = PerformanceService().history(strategy, **bounds)
             else:
-                self.send_error(404)
-                return
+                return self.send_error(404)
+            if route.path.startswith("/api/"):
+                body, content_type = json.dumps(body, ensure_ascii=False), "application/json; charset=utf-8"
             body = body.encode("utf-8") if isinstance(body, str) else body
         except KeyError:
-            self.send_error(404, "Strategy or data not found")
-            return
+            return self.send_error(404, "Strategy or data not found")
         except (OSError, ValueError, sqlite3.Error):
-            self.send_error(503, "Dashboard data unavailable")
-            return
+            return self.send_error(503, "Dashboard data unavailable")
         self.send_response(200)
         self.send_header("Content-Type", content_type)
         self.send_header("Cache-Control", "no-store")

@@ -5,6 +5,7 @@ import re
 
 import requests
 
+from quant_trader.validation import reject_if
 from quant_trader.settings import API_CONFIG
 from quant_trader.network import http_session
 from quant_trader.monitoring.runtime_log import get_logger
@@ -34,17 +35,14 @@ class IpoResult:
 
 
 def clean(value):
-    if value is None:
-        return ""
-    if not isinstance(value, str):
-        raise ValueError("IPO text schema changed")
+    if value is None: return ""
+    reject_if(not isinstance(value, str), "IPO text schema changed")
     return " ".join(value.split())
 
 
 def day(value):
     value = clean(value)
-    if value in ("", "-", "--", "N/A", "TBD"):
-        return None
+    if value in ("", "-", "--", "N/A", "TBD"): return None
     for pattern in ("%Y-%m-%d", "%Y-%m-%d %H:%M:%S", "%m/%d/%Y"):
         try:
             return datetime.strptime(value, pattern).date()
@@ -66,11 +64,10 @@ class PublicIpos:
         return response
 
     def read(self, market, start, end):
-        events = set()
-        status = "ok"
-        received = 0
+        events, status, received = set(), "ok", 0
         try:
-            iterator = {"HK": self._hk, "CN": self._cn, "US": self._us}[market](start, end)
+            reject_if(market not in SOURCES, "Unsupported IPO market")
+            iterator = self._cn(start) if market == "CN" else self._opend(market)
             for event in iterator:
                 received += 1
                 if event.day is None or start <= event.day <= end:
@@ -85,19 +82,15 @@ class PublicIpos:
         for row in self.opend.ipos(market):
             code, name = clean(row["code"]), clean(row["name"])
             prefix, separator, symbol = code.partition(".")
-            if prefix != market or not separator or not symbol or not name:
-                raise ValueError("OpenD IPO identity mismatch")
-            if market == "HK" and not re.fullmatch(r"\d{5}", symbol):
-                raise ValueError("OpenD HK IPO code invalid")
+            reject_if(prefix != market or not separator or not symbol or not name, "OpenD IPO identity mismatch")
+            reject_if(market == "HK" and not re.fullmatch(r"\d{5}", symbol), "OpenD HK IPO code invalid")
             listing = day(row["list_time"])
             if market == "US":
                 # OpenD documents US dates as estimates, not confirmed listings.
                 yield IpoEvent(symbol, name, "预计IPO", listing)
                 continue
-            cutoff = day(row["apply_end_time"])
-            active = row["is_subscribe_status"]
-            if type(active) is not bool:
-                raise ValueError("OpenD IPO subscription status invalid")
+            cutoff, active = day(row["apply_end_time"]), row["is_subscribe_status"]
+            reject_if(type(active) is not bool, "OpenD IPO subscription status invalid")
             if cutoff is not None:
                 kind = "富途认购中（截止）" if active else "富途认购截止"
                 yield IpoEvent(symbol, name, kind, cutoff)
@@ -106,10 +99,7 @@ class PublicIpos:
             if cutoff is None and listing is None:
                 yield IpoEvent(symbol, name, "日程待确认", None)
 
-    def _hk(self, start, end):
-        yield from self._opend("HK")
-
-    def _cn(self, start, end):
+    def _cn(self, start):
         params = {
             "reportName": "RPTA_APP_IPOAPPLY",
             "columns": "SECURITY_CODE,SECURITY_NAME,APPLY_DATE,BALLOT_PAY_DATE,LISTING_DATE,TRADE_MARKET",
@@ -121,36 +111,26 @@ class PublicIpos:
             data = self._get("https://datacenter-web.eastmoney.com/api/data/v1/get",
                              params={**params, "pageNumber": page}).json()
             if data.get("success") is not True:
-                if data.get("code") == 9201 and data.get("message") == "返回数据为空":
-                    return
+                if data.get("code") == 9201 and data.get("message") == "返回数据为空": return
                 raise ValueError("CN calendar rejected request")
             result = data["result"]
             rows = result["data"]
-            if not isinstance(rows, list):
-                raise ValueError("CN rows missing")
+            reject_if(not isinstance(rows, list), "CN rows missing")
             for row in rows:
                 symbol, name = clean(row["SECURITY_CODE"]), clean(row["SECURITY_NAME"])
-                if not re.fullmatch(r"\d{6}", symbol) or not name:
-                    raise ValueError("CN IPO row schema changed")
+                reject_if(not re.fullmatch(r"\d{6}", symbol) or not name, "CN IPO row schema changed")
                 found = False
                 for field, label in (("APPLY_DATE", "申购"), ("BALLOT_PAY_DATE", "缴款"), ("LISTING_DATE", "上市日期")):
-                    stamp = day(row[field])
-                    if stamp is not None:
+                    if stamp := day(row[field]):
                         found = True
                         yield IpoEvent(symbol, name, label, stamp)
                 if not found:
                     yield IpoEvent(symbol, name, "日程待确认", None)
             pages = result["pages"]
-            if type(pages) is not int or pages < 0:
-                raise ValueError("CN pages missing")
-            if page >= pages:
-                return
-            if not rows:
-                raise ValueError("CN page unexpectedly empty")
+            reject_if(type(pages) is not int or pages < 0, "CN pages missing")
+            if page >= pages: return
+            reject_if(not rows, "CN page unexpectedly empty")
         raise ValueError("CN calendar page limit reached")
-
-    def _us(self, start, end):
-        yield from self._opend("US")
 
     def close(self):
         self.opend.close()
@@ -158,8 +138,7 @@ class PublicIpos:
 
 
 class OfflineIpos:
-    def read(self, market, start, end):
-        return IpoResult(market, status="offline")
+    def read(self, market, start, end): return IpoResult(market, status="offline")
 
     def close(self):
         pass

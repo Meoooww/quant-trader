@@ -1,8 +1,7 @@
 from dataclasses import asdict, dataclass
 from datetime import datetime, timezone
 from hashlib import sha256
-import json
-import time
+import json, time
 
 
 EVENT_SUBMIT_FAILED = "quantTraderSubmitFailed"
@@ -24,8 +23,7 @@ class Notification:
     attachment_path: str | None = None
 
     @property
-    def short_id(self):
-        return self.event_id[:12]
+    def short_id(self): return self.event_id[:12]
 
     def to_json(self):
         payload = asdict(self)
@@ -46,5 +44,4 @@ class Notification:
 class DeliveryError(Exception):
     def __init__(self, code, retryable=False):
         super().__init__(code)
-        self.code = code
-        self.retryable = retryable
+        self.code, self.retryable = code, retryable
