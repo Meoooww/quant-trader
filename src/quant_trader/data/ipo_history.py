@@ -146,7 +146,8 @@ class History:
             db.execute("INSERT OR IGNORE INTO issues(id,code,name,start,end,listing,first_seen) VALUES(?,?,?,?,?,?,?)",
                        (identifier, code, prospectus.get("name") or code, start,
                         day(detail.get("offer_period_end")), day(prospectus.get("listing_date")), received))
-            # Import chronologically. Late replay must not replace live current terms.
+            # Import terms chronologically so as-of exports retain the terms
+            # known at that time, while the margin curve below stays latest-only.
             latest = db.execute("SELECT received_at FROM snapshots WHERE issue_id=? AND kind='prospectus' ORDER BY id DESC LIMIT 1",
                                 (identifier,)).fetchone()
             if not latest or received >= latest[0]:
@@ -158,6 +159,11 @@ class History:
                 self._snapshot(db, identifier, "fx", fx, received, origin)
             margin = (prediction or {}).get("data", {}).get("margin_dynamics") or {}
             if margin:
+                # Cibo returns the complete history in every successful
+                # response. Keep only that latest curve locally; repeated
+                # polls do not create a second local history.
+                db.execute("DELETE FROM points WHERE issue_id=?", (identifier,))
+                db.execute("DELETE FROM snapshots WHERE issue_id=? AND kind='margin'", (identifier,))
                 self._snapshot(db, identifier, "margin", {k: v for k, v in margin.items()
                                if k not in {"series", "broker_series", "forecast_series", "brokers"}
                                and not k.endswith("_json")}, received, origin)
@@ -179,11 +185,8 @@ class History:
                         errors.append(f"{kind}: {exc}")
                         continue
                     payload = dumps(point)
-                    old = db.execute("SELECT payload FROM points WHERE issue_id=? AND kind=? AND broker=? AND source_at=? ORDER BY id DESC LIMIT 1",
-                                     (identifier, kind, broker, source)).fetchone()
-                    if not old or old[0] != payload:
-                        db.execute("INSERT INTO points(issue_id,kind,broker,source_at,first_seen,origin,payload) VALUES(?,?,?,?,?,?,?)",
-                                   (identifier, kind, broker, source, received, origin, payload))
+                    db.execute("INSERT INTO points(issue_id,kind,broker,source_at,first_seen,origin,payload) VALUES(?,?,?,?,?,?,?)",
+                               (identifier, kind, broker, source, received, origin, payload))
         return identifier, sorted(set(errors))
 
     @staticmethod

@@ -36,7 +36,7 @@ PYTHONPATH=src ../.venv/bin/python -m quant_trader ipo-watch2 send --wait 30
 
 | 路径（相对 `var/`） | 内容 |
 | --- | --- |
-| `services/ipo-watch2/main/history.sqlite3` | 长期历史、资料版本、人工记录、采集状态 |
+| `services/ipo-watch2/main/history.sqlite3` | 当前发行资料、Cibo 最近一次完整孖展曲线、人工记录、采集状态 |
 | `services/ipo-watch2/main/legacy-evaluations.sqlite3` | 初次导入前原库的一致性只读备份 |
 | `services/ipo-watch2/main/collection.json`、`status.json` | 采集详情、服务心跳 |
 | `services/ipo-watch2/main/charts/` | 消息的固定 PNG，重启后继续用于重试 |
@@ -47,7 +47,7 @@ PYTHONPATH=src ../.venv/bin/python -m quant_trader ipo-watch2 send --wait 30
 
 图表不平滑、不预测、不把报数解释成资金实际流入时间；超过 12 小时的源时间间隔断线显示。横轴右边界取招股截止日 12:00（香港时间）；11:30 是 White Form eIPO 提交截止，不是公开发售申请列表关闭时间。每消息最多一张 PNG、上限 5 MiB；文字分页时图只随第一页。`accepted` 仅表示 Pushover 接受，手机展示须另行确认。
 
-代码验证覆盖留档、修订、时间过滤、供给口径、调度、单股失败、独立去重、附件重试和 PNG。联网、后台与设备状态以实际运行结果为准。
+代码验证覆盖当前曲线替换、资料修订、时间过滤、供给口径、调度、单股失败、独立去重、附件重试和 PNG。联网、后台与设备状态以实际运行结果为准。
 
 ## 本次部署记录（2026-12-15）
 

@@ -39,16 +39,14 @@ class HistoryTest(Case):
         super().setUp()
         self.store = History(self.root / "history.sqlite3")
 
-    def test_points_are_deduplicated_and_revisions_use_first_availability(self):
+    def test_latest_cibo_curve_replaces_previous_local_curve(self):
         uid, errors = self.store.record("00001", prospectus(), prediction(), AT)
         self.assertEqual(errors, [])
         self.store.record("00001", prospectus(), prediction(), AT + timedelta(hours=1))
         revised = prediction(80000000)
         self.store.record("00001", prospectus(), revised, AT + timedelta(hours=2))
-        before = self.store.export(uid, AT + timedelta(hours=1))
         after = self.store.export(uid, AT + timedelta(hours=3))
-        self.assertEqual(len(before["revisions"]), 3)
-        self.assertEqual(len(after["revisions"]), 5)
+        self.assertEqual(len(after["revisions"]), 3)
         total = next(p for p in after["points"] if p["kind"] == "total")
         self.assertEqual(total["payload"]["realtime_funds_hkd"], 80000000)
         self.assertEqual(total["first_seen"], (AT + timedelta(hours=2)).isoformat())

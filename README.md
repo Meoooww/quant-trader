@@ -42,10 +42,13 @@ chmod 600 configs/local/*.toml
 ../.venv/bin/python scripts/dashboards.py status
 ```
 
-入口共用 `monitoring/services.py`，支持 `plan/start/restart/status/stop`。重启沿用已安装的合约和结束时间。启动及交易操作见[期现](docs/runbooks/期现套利.md)、[跨平台](docs/runbooks/跨平台套利.md)、[每日通知](docs/runbooks/每日通知.md)、[IPO](docs/runbooks/港股IPO.md)、[mac备忘录](docs/runbooks/mac备忘录.md)手册。
+入口共用 `monitoring/services.py`，支持 `plan/install/start/restart/status/stop`；总停止入口为 `scripts/services.py stop-all`。重启沿用已安装的合约和结束时间。启动及交易操作见[期现](docs/runbooks/期现套利.md)、[跨平台](docs/runbooks/跨平台套利.md)、[每日通知](docs/runbooks/每日通知.md)、[IPO](docs/runbooks/港股IPO.md)、[mac备忘录](docs/runbooks/mac备忘录.md)手册。
+
 
 期现、跨平台、每日通知分别使用本机端口 18765、18766、18777，共用 HTTP 服务、表格及盈亏组件。保留当前扫描、敞口处置和成交明细。页面导航提供独立策略历史 `/performance`；接口 `/api/strategies` 列出策略身份，`/api/performance?strategy=策略/环境/实例` 查询盈亏及权益历史，可用毫秒时间戳 `start`、`end` 限定范围。未分配本金的策略只展示盈亏，不虚构权益。
 
 共享实现包括 `settings.py`（配置）、`storage.py`（事务、锁与原子写入）、`notifications/jobs.py`（通知任务生命周期）和 `monitoring/`（后台管理、历史、页面）。逐股 PE/PS、同行估值与 A/H 折价能力全部保留。
 
+## 全部停止
 
+../.venv/bin/python scripts/services.py stop-all

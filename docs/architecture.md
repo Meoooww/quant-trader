@@ -92,6 +92,7 @@ var/
 所有看板共享 `/performance`、`/api/strategies`、`/api/performance?strategy=...&start=...&end=...`，时间单位为 Unix 毫秒。没有分配本金时仍返回累计盈亏历史，权益留空。
 
 `monitoring/services.py` 统一 LaunchAgent 配置、状态、启动、停止和重启；现有脚本保留为薄入口。`restart` 读取原安装清单，保留交易合约与截止时间；`start` 才按参数建立运行计划。
+`scripts/services.py stop-all` 按注册的服务逐个卸载本项目 LaunchAgent，并按已登记的服务命令停止 worker；launchd 操作失败时明确返回失败，避免 KeepAlive 服务被误报为已停止。
 
 ## 策略看板与权益采样
 

@@ -3,6 +3,19 @@ from contextlib import ExitStack
 from pathlib import Path
 from quant_trader.network import configure_proxy
 from ..models import DeliveryError
+from quant_trader.monitoring.runtime_log import get_logger
+
+
+def _exception_chain(exc):
+    names = []
+    seen = set()
+    current = exc
+    while isinstance(current, BaseException) and id(current) not in seen and len(names) < 5:
+        seen.add(id(current))
+        names.append(type(current).__name__)
+        current = (current.__cause__ or current.__context__
+                   or getattr(current, "reason", None))
+    return "->".join(names)
 
 
 class PushoverChannel:
@@ -37,7 +50,9 @@ class PushoverChannel:
                     options.update(files={"attachment": (path.name, stream, "image/png")}, timeout=(3, 15))
                 response = self.transport.post("https://api.pushover.net/1/messages.json", data=payload,
                                                **options)
-        except requests.RequestException:
+        except requests.RequestException as exc:
+            get_logger().warning("PUSHOVER_NETWORK_ERROR exception_chain=%s",
+                                 _exception_chain(exc))
             raise DeliveryError("network_error", retryable=True) from None
         if response.status_code >= 500:
             raise DeliveryError("pushover_server_error", retryable=True)

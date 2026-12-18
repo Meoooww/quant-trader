@@ -9,6 +9,24 @@ from quant_trader.notifications.store import Store
 
 
 class NotificationsTest(Case):
+    def test_pushover_network_failure_logs_exception_types_without_details(self):
+        transport = Mock()
+        error = requests.exceptions.ProxyError("secret proxy detail")
+        error.__cause__ = requests.exceptions.ConnectTimeout("secret connection detail")
+        transport.post.side_effect = error
+        channel = PushoverChannel("token", "user", "device", transport=transport)
+        try:
+            with self.assertLogs("quant-trader", level="WARNING") as captured:
+                with self.assertRaises(DeliveryError) as raised:
+                    channel.send(Notification.create(["test", "network"], "title", "body"))
+            self.assertEqual(raised.exception.code, "network_error")
+            self.assertTrue(raised.exception.retryable)
+            output = "\n".join(captured.output)
+            self.assertIn("ProxyError->ConnectTimeout", output)
+            self.assertNotIn("secret", output)
+        finally:
+            channel.close()
+
     def test_pushover_explicit_proxy_overrides_environment(self):
         session = requests.Session()
         channel = PushoverChannel("token", "user", "device", transport=session, proxy="http://127.0.0.1:7890")

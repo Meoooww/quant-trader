@@ -63,3 +63,41 @@ class SharedSettingsServiceTest(Case):
             with self.assertRaisesRegex(RuntimeError, "inaccessible"):
                 services.manage("basis", "restart", SimpleNamespace())
         self.assertEqual(launch.call_count, 1)
+
+    def test_stop_all_unloads_only_registered_agents(self):
+        home = self.root
+        agents = home / "Library/LaunchAgents"
+        agents.mkdir(parents=True)
+        for suffix, *_ in services.SERVICES.values():
+            (agents / f"local.quant-trader.{suffix}.plist").write_text("plist")
+        success = SimpleNamespace(returncode=0, stderr="")
+        with patch.object(services.Path, "home", return_value=home), \
+             patch.object(services, "PATHS", RuntimePaths(home / "var")), \
+             patch.object(services, "_service_processes", return_value=[]), \
+             patch.object(services, "launch", return_value=success) as launch:
+            self.assertEqual(services.stop_all(), 0)
+        self.assertEqual(launch.call_count, len(services.SERVICES))
+        self.assertTrue(all(call.args[0] == "bootout" for call in launch.call_args_list))
+        self.assertEqual(list(agents.iterdir()), [])
+
+    def test_stop_all_reports_launchd_reentrancy_failure(self):
+        home = self.root
+        agents = home / "Library/LaunchAgents"
+        agents.mkdir(parents=True)
+        installed = agents / "local.quant-trader.mac-notes.plist"
+        installed.write_text("plist")
+        failure = SimpleNamespace(returncode=141, stderr="141: Reentrancy avoided")
+        with patch.object(services.Path, "home", return_value=home), \
+             patch.object(services, "PATHS", RuntimePaths(home / "var")), \
+             patch.object(services, "_service_processes", return_value=[]), \
+             patch.object(services, "launch", return_value=failure):
+            self.assertEqual(services.stop_all(), 1)
+        self.assertTrue(installed.exists())
+
+    def test_service_process_scan_matches_registered_worker_arguments(self):
+        output = ("123 /usr/bin/python -m quant_trader ipo-watch watch --config configs/local/ipo.toml\n"
+                  "456 /usr/bin/python -m unrelated ipo-watch watch\n"
+                  f"789 /usr/bin/python {services.ROOT / 'scripts/serve_daily_dashboard.py'}\n")
+        result = SimpleNamespace(returncode=0, stdout=output, stderr="")
+        with patch.object(services.subprocess, "run", return_value=result):
+            self.assertEqual(services._service_processes(), [(123, "ipo"), (789, "daily-dashboard")])
