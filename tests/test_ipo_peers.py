@@ -37,7 +37,7 @@ class PeerSelectionTest(unittest.TestCase):
 
 class PeerDataTest(unittest.TestCase):
     def setUp(self):
-        self.settings = replace(load_ipo(Path(__file__).resolve().parents[1] / "configs/examples/setting.toml"),
+        self.settings = replace(load_ipo(Path(__file__).resolve().parents[1] / "configs/examples/ipo.toml"),
                                 valuation={"mode": "peer_median", "peer_count": 10, "cap_ratio": D(2), "min_peers": 3})
         self.market = ValuationData(self.settings, datetime(2026, 12, 12, tzinfo=timezone.utc))
         self.addCleanup(self.market.close)

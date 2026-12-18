@@ -17,17 +17,26 @@ ENV = {"HTTP_PROXY": "http://wrong.invalid:1", "HTTPS_PROXY": "http://wrong.inva
 
 
 class NetworkTest(Case):
+    def test_auto_proxy_recognizes_ikuuu_process_spelling(self):
+        output = SimpleNamespace(stdout="p123\nciKuuuVPNCore\nn127.0.0.1:7890\n", returncode=0)
+        with patch.object(network.subprocess, "run", return_value=output) as run:
+            self.assertEqual(list(network._local_proxies()), [PROXY])
+        self.assertIn("iKuuu", run.call_args.args[0])
+
     def test_shared_config_includes_ipo_and_push_and_allows_exceptions(self):
         from quant_trader.notifications.config import load_settings
         from quant_trader.strategies.ipo_config import load_ipo
         config = self.root / "api.toml"
         setting = self.root / "setting.toml"
+        ipo = self.root / "ipo.toml"
         setting.write_text((Path(__file__).resolve().parents[1] / "configs/examples/setting.toml").read_text()
                            .replace("enabled = false", "enabled = true"))
+        ipo.write_text((Path(__file__).resolve().parents[1] / "configs/examples/ipo.toml").read_text()
+                        .replace("enabled = false", "enabled = true"))
         config.write_text('[network]\nproxy="auto"\n[binance.demo]\nproxy=""\n'
                           f'[daily_digest]\nproxy="{PROXY}"\n[pushover]\ntoken="t"\nuser="u"\ndevice="d"\n')
         self.assertEqual(load_settings(setting)["proxy"], "auto")
-        self.assertEqual(load_ipo(setting).proxy, "auto")
+        self.assertEqual(load_ipo(ipo).proxy, "auto")
         self.assertEqual(load_proxy("okx.demo.network", config), "auto")
         self.assertEqual(load_proxy("binance.demo", config), "")
         self.assertEqual(load_proxy("daily_digest", config), PROXY)
@@ -115,7 +124,7 @@ class NetworkTest(Case):
     def test_ipo_calendar_receives_same_explicit_proxy_as_valuation_and_cibo(self):
         from quant_trader.notifications import ipo_watch
         from quant_trader.strategies.ipo_config import load_ipo
-        settings = replace(load_ipo(Path(__file__).resolve().parents[1] / 'configs/examples/setting.toml'),
+        settings = replace(load_ipo(Path(__file__).resolve().parents[1] / 'configs/examples/ipo.toml'),
                            markets=("HK", "CN"), proxy=PROXY)
         args = SimpleNamespace(action="preview", as_of=None, replay=None, output=None)
         def inspect(settings, client, market, now, calendar, replay):

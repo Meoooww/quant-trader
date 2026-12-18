@@ -2,7 +2,7 @@
 
 ### 配置
 
-使用 [setting.toml](../../configs/local/setting.toml)，完整模板见 [configs/examples/setting.toml](../../configs/examples/setting.toml)。Cibo 公开接口无需注册或密钥；推送凭据位于同目录 `api.toml` 的 `[pushover]`，Cibo 和推送统一使用该文件的全局代理配置 `[network].proxy`；`setting.toml` 只保存用户设定。
+使用 [ipo.toml](../../configs/local/ipo.toml)，模板见 [configs/examples/ipo.toml](../../configs/examples/ipo.toml)。配置段标注为“IPO一”；通知开关/保留期仍从同目录 `setting.toml` 读取。Cibo 公开接口无需注册或密钥；推送凭据位于同目录 `api.toml` 的 `[pushover]`，Cibo 和推送统一使用该文件的全局代理配置 `[network].proxy`。
 
 `[ipo.watch]` 中设置 `enabled = true`，`send_time` 为每日推送时间，默认北京时间 `11:00`。`codes = []` 自动发现未来 31 天内预计上市的港股，逐只读取招股期，只评估尚未截止的事项；也可指定 `codes = ["06800"]`。运行中自动重读配置，已入队的当日消息不因改配置重发。
 

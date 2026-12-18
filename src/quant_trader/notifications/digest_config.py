@@ -1,8 +1,9 @@
 """User-maintained daily lists; no instrument classification or selection."""
 from dataclasses import dataclass
 from datetime import time
+from pathlib import Path
 import re
-from quant_trader.settings import DIGEST_CONFIG, section as config_section, table, boolean, integer, string_list
+from quant_trader.settings import DIGEST_CONFIG, IPO_CONFIG, section as config_section, table, boolean, integer, string_list
 from zoneinfo import ZoneInfo
 
 from quant_trader.data.ipo_calendar import SOURCES
@@ -53,7 +54,7 @@ def _text(row, key):
 
 def load_digest(path=DIGEST_CONFIG):
     raw = config_section("", path, required=True)
-    table(raw, {"enabled", "send_time", "timezone", "ipo_calendar", "mac_notes", *CATEGORIES}, "daily_digest")
+    table(raw, {"enabled", "send_time", "timezone", "mac_notes", *CATEGORIES}, "daily_digest")
     enabled = boolean(raw.get("enabled", False), "enabled")
     clock = _text(raw, "send_time")
     if not re.fullmatch(r"\d{2}:\d{2}", clock):
@@ -106,8 +107,9 @@ def load_digest(path=DIGEST_CONFIG):
             items.append(Item(category, name, focus, symbol, provider, currency,
                               decimal_places=decimal_places))
     calendar = None
-    if "ipo_calendar" in raw:
-        section = raw["ipo_calendar"]
+    calendar_config = config_section("ipo_calendar", Path(path).with_name(Path(IPO_CONFIG).name))
+    if calendar_config:
+        section = calendar_config
         fields = {"markets", "days_back", "days_ahead", "max_per_market", "focus"}
         table(section, fields, "ipo_calendar")
         markets = string_list(section.get("markets", ["HK", "CN", "US"]), "ipo_calendar.markets", choices=SOURCES, unique=True)

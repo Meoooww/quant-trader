@@ -42,6 +42,21 @@ class SharedSettingsServiceTest(Case):
         self.assertEqual(plistlib.loads(installed.read_bytes()), original)
         self.assertEqual([c.args[0] for c in launch.call_args_list], ["print", "bootout", "bootstrap"])
 
+    def test_ipo2_restart_rebuilds_config_path(self):
+        home = self.root
+        folder = home / "Library/LaunchAgents"
+        folder.mkdir(parents=True)
+        installed = folder / "local.quant-trader.ipo-watch2.plist"
+        installed.write_bytes(plistlib.dumps(dict(ProgramArguments=["python", "--config", "old-setting.toml"])))
+        success = SimpleNamespace(returncode=0, stdout="state = running", stderr="")
+        args = SimpleNamespace(config=self.root / "ipo.toml")
+        with patch.object(services.Path, "home", return_value=home), \
+             patch.object(services, "PATHS", RuntimePaths(home / "var")), \
+             patch.object(services, "launch", return_value=success):
+            services.manage("ipo2", "restart", args)
+        spec = plistlib.loads(installed.read_bytes())
+        self.assertEqual(spec["ProgramArguments"][-2:], ["--config", str(args.config.resolve())])
+
     def test_inaccessible_launchd_does_not_stop_or_replace_service(self):
         failure = SimpleNamespace(returncode=141, stderr="inaccessible")
         with patch.object(services, "launch", return_value=failure) as launch:

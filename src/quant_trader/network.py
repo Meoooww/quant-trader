@@ -51,7 +51,7 @@ def _system_proxies():
 
 def _local_proxies():
     # Only loopback listeners of known clients, never arbitrary open ports.
-    clients = ("MacPacketTunnel", "Shadowrocket", "clash", "Clash", "mihomo", "ikuu")
+    clients = ("MacPacketTunnel", "Shadowrocket", "clash", "Clash", "mihomo", "ikuu", "iKuuu")
     cmd = ["lsof", "-nP", "-l", "+c", "0", "-a", "-iTCP", "-sTCP:LISTEN"]
     for client in clients:
         cmd.extend(["-c", client])

@@ -7,6 +7,7 @@ from quant_trader.runtime_paths import ROOT
 CONFIG_DIR = ROOT / "configs/local"
 DEFAULT_CONFIG = CONFIG_DIR / "setting.toml"
 DIGEST_CONFIG = CONFIG_DIR / "daily-digest.toml"
+IPO_CONFIG = CONFIG_DIR / "ipo.toml"
 API_CONFIG = CONFIG_DIR / "api.toml"
 
 

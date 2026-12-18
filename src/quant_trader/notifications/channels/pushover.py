@@ -1,4 +1,6 @@
 import requests
+from contextlib import ExitStack
+from pathlib import Path
 from quant_trader.network import configure_proxy
 from ..models import DeliveryError
 
@@ -22,8 +24,19 @@ class PushoverChannel:
                 raise DeliveryError("pushover_emergency_retention_unsupported")
             payload["ttl"] = notification.retention_seconds
         try:
-            response = self.transport.post("https://api.pushover.net/1/messages.json", data=payload,
-                                           timeout=3, allow_redirects=False)
+            with ExitStack() as stack:
+                options = dict(timeout=3, allow_redirects=False)
+                if notification.attachment_path:
+                    path = Path(notification.attachment_path)
+                    if not path.is_file() or not 0 < path.stat().st_size <= 5242880:
+                        raise DeliveryError("pushover_attachment_missing_or_oversized")
+                    stream = stack.enter_context(path.open("rb"))
+                    if stream.read(8) != b"\x89PNG\r\n\x1a\n":
+                        raise DeliveryError("pushover_attachment_not_png")
+                    stream.seek(0)
+                    options.update(files={"attachment": (path.name, stream, "image/png")}, timeout=(3, 15))
+                response = self.transport.post("https://api.pushover.net/1/messages.json", data=payload,
+                                               **options)
         except requests.RequestException:
             raise DeliveryError("network_error", retryable=True) from None
         if response.status_code >= 500:

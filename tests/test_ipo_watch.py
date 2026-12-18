@@ -23,7 +23,7 @@ NOW = datetime(2026, 12, 11, 6, 30, tzinfo=timezone.utc)
 
 class Base(unittest.TestCase):
     def setUp(self):
-        self.settings = replace(load_ipo(ROOT / "configs/examples/setting.toml"), enabled=True, valuation={})
+        self.settings = replace(load_ipo(ROOT / "configs/examples/ipo.toml"), enabled=True, valuation={})
         self.p = json.loads((FIXTURE / "prospectus.json").read_text())
         self.pred = json.loads((FIXTURE / "predict.json").read_text())
         self.candidate = IpoCandidate("HK", "06800", "晶存科技")
@@ -189,8 +189,8 @@ class DeliveryTest(Base):
 class ConfigTest(Base):
     def test_automatic_peer_config_validates_count_and_cap_range(self):
         with tempfile.TemporaryDirectory() as folder:
-            path = Path(folder) / "setting.toml"
-            base = (ROOT / "configs/examples/setting.toml").read_text().split("[ipo.valuation]")[0]
+            path = Path(folder) / "ipo.toml"
+            base = (ROOT / "configs/examples/ipo.toml").read_text().split("[ipo.valuation]")[0]
             prefix = base + '[ipo.valuation]\nmode = "peer_median"\n'
             path.write_text(prefix)
             self.assertEqual(load_ipo(path).valuation,
@@ -202,8 +202,8 @@ class ConfigTest(Base):
 
     def test_shared_valuation_reload_and_invalid_values(self):
         with tempfile.TemporaryDirectory() as folder:
-            path = Path(folder) / "setting.toml"
-            base = (ROOT / "configs/examples/setting.toml").read_text().split("[ipo.valuation]")[0]
+            path = Path(folder) / "ipo.toml"
+            base = (ROOT / "configs/examples/ipo.toml").read_text().split("[ipo.valuation]")[0]
             for pe in (12, 15):
                 path.write_text(base + f"[ipo.valuation]\npe = {pe}\nps = 1.0\n")
                 self.assertEqual(load_ipo(path).valuation, {"pe": D(pe), "ps": D(1)})

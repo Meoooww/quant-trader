@@ -4,12 +4,13 @@
 
 ## 本机配置
 
-本机配置统一放在 `configs/local/`，按用途保留三个文件：
+本机配置统一放在 `configs/local/`，按用途保留四个文件：
 
 | 文件 | 内容 |
 | --- | --- |
-| `setting.toml` | 策略参数、资金、风险阈值、IPO 估值与通知开关/保留期 |
-| `daily-digest.toml` | 每日通知的名单、时间、重点标记和小数位写在根部；独立的“mac备忘录”目标、时间和过期秒数写在 `[mac_notes]` |
+| `setting.toml` | 策略参数、资金、风险阈值和通知开关/保留期 |
+| `ipo.toml` | IPO一（港股 IPO 估值与盯盘）、IPO二（发行供给与孖展历史）及每日通知的 IPO 日历配置 |
+| `daily-digest.toml` | 每日行情通知名单、时间、重点标记和小数位；独立的“mac备忘录”目标、时间和过期秒数写在 `[mac_notes]` |
 | `api.toml` | Binance/OKX 凭据、Pushover 通道、行情密钥、OpenD 主机/端口、[全局网络代理](docs/runbooks/网络代理.md) |
 
 初次安装可从 `configs/examples/` 复制同名模板；不要覆盖已有配置：
@@ -20,7 +21,7 @@ cp -n configs/examples/*.toml configs/local/
 chmod 600 configs/local/*.toml
 ```
 
-`--config` 为每日通知和 mac备忘录指定 `daily-digest.toml`，为 IPO 指定 `setting.toml`；关联设置固定从同目录的 `setting.toml` / `api.toml` 读取，不合并旧文件。mac备忘录的手机过期时间单独取 `[mac_notes].retention_seconds`。凭据不写入用户设定，所有本机文件均被 Git 忽略。
+`--config` 为每日通知和 mac备忘录指定 `daily-digest.toml`，为 IPO一、IPO二指定 `ipo.toml`；每日通知的 IPO 日历也从同目录 `ipo.toml` 读取。通知开关/保留期固定从同目录 `setting.toml` 读取，外部接入从 `api.toml` 读取。mac备忘录的手机过期时间单独取 `[mac_notes].retention_seconds`。凭据不写入用户设定，所有本机文件均被 Git 忽略。
 
 当前旧后台进程仍读取旧路径，切换暂被 launchd 的 `141: Reentrancy avoided` 阻塞。新配置与源码已准备好，旧 TOML 仅在全部原进程安全重启后清理。在能正常访问用户 launchd 的终端执行：
 

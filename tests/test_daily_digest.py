@@ -45,6 +45,18 @@ class ConfigAndFormatTest(Case):
             with self.subTest(clock=clock), self.assertRaises(ValueError):
                 self.config(f'send_time = "{clock}"\ntimezone = "Asia/Shanghai"')
 
+    def test_ipo_calendar_is_loaded_from_sibling_ipo_config(self):
+        from quant_trader.settings import IPO_CONFIG
+        ipo = self.root / IPO_CONFIG.name
+        self.path.write_text('send_time="08:00"\ntimezone="Asia/Shanghai"\n')
+        ipo.write_text('[ipo_calendar]\nmarkets=["HK"]\ndays_back=2\ndays_ahead=5\nfocus=["HK:00977"]\n')
+        settings = load_digest(self.path)
+        self.assertEqual(settings.ipo_calendar.markets, ("HK",))
+        self.assertEqual(settings.ipo_calendar.days_back, 2)
+        self.assertEqual(settings.ipo_calendar.focus, ("HK:00977",))
+        with self.assertRaises(ValueError):
+            self.config('send_time="08:00"\ntimezone="Asia/Shanghai"\n[ipo_calendar]\nmarkets=[]\n')
+
 
 class DailyProxyTest(Case):
     def test_preview_reads_selected_api_for_both_sources_on_every_run(self):

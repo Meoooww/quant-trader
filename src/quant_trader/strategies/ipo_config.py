@@ -4,7 +4,7 @@ from datetime import datetime, time
 from decimal import Decimal, InvalidOperation
 import re
 from pathlib import Path
-from quant_trader.settings import API_CONFIG, DEFAULT_CONFIG, section as config_section, table, boolean, integer, string_list
+from quant_trader.settings import API_CONFIG, IPO_CONFIG, section as config_section, table, boolean, integer, string_list
 from quant_trader.network import load_proxy
 from zoneinfo import ZoneInfo
 
@@ -49,7 +49,7 @@ class IpoSettings:
     api_config: Path = API_CONFIG
 
 
-def load_ipo(path=DEFAULT_CONFIG):
+def load_ipo(path=IPO_CONFIG):
     raw = config_section("ipo", path, required=True)
     allowed = {"account", "fees", "financing", "trading_fees", "watch", "stocks", "valuation"}
     table(raw, allowed, "ipo")

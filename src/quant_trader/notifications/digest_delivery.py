@@ -17,7 +17,8 @@ def split_notice(notice, limit=1024):
         return (notice,)
     return tuple(replace(notice,
                          event_id=notice.event_id if index == 0 else f"{notice.event_id}:{index + 1:06d}",
-                         title=f"{notice.title} ({index + 1}/{len(bodies)})", body=body)
+                         title=f"{notice.title} ({index + 1}/{len(bodies)})", body=body,
+                         attachment_path=notice.attachment_path if index == 0 else None)
                  for index, body in enumerate(bodies))
 
 

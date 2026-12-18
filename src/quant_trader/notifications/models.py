@@ -20,13 +20,18 @@ class Notification:
     # Mobile retention is independent of the queue deadline. None uses the
     # category policy; explicit 0 means unlimited, positive values mean seconds.
     retention_seconds: int | None = None
+    # Immutable local PNG retained for durable retries; text notices omit it.
+    attachment_path: str | None = None
 
     @property
     def short_id(self):
         return self.event_id[:12]
 
     def to_json(self):
-        return json.dumps(asdict(self), ensure_ascii=False)
+        payload = asdict(self)
+        if self.attachment_path is None:
+            payload.pop("attachment_path")
+        return json.dumps(payload, ensure_ascii=False)
 
     @classmethod
     def create(cls, identity, title, message, ttl=300, now=None, priority=0, *, category="general"):
