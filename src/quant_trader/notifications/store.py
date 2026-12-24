@@ -27,13 +27,12 @@ class Store:
     def enqueue(self, notification, channels, *, related=()):
         notifications = (notification, *related)
         channels = tuple(channels)
-        if not channels: raise ValueError("No notification channels")
         with self.connection() as db:
             db.execute("BEGIN IMMEDIATE")
             if db.execute("SELECT 1 FROM notifications WHERE event_id=?", (notification.event_id,)).fetchone():
                 return False
-            count = db.execute("SELECT COUNT(*) FROM deliveries WHERE status IN ('pending','failed')").fetchone()[0]
-            if count + len(channels) * len(notifications) > self.capacity:
+            count = db.execute("SELECT COUNT(*) FROM deliveries WHERE status='pending'").fetchone()[0]
+            if channels and count + len(channels) * len(notifications) > self.capacity:
                 raise RuntimeError("Notification capacity exceeded")
             db.executemany("INSERT INTO notifications VALUES (?,?,?,?)",
                            ((n.event_id, n.to_json(), n.created_at, n.expires_at) for n in notifications))
@@ -68,6 +67,17 @@ class Store:
             where, params = (" WHERE event_id=?", (event_id,)) if event_id else ("", ())
             sql = "SELECT * FROM deliveries" + where + " ORDER BY updated_at DESC"
             return [dict(row) for row in db.execute(sql, params)]
+
+    def contains(self, event_id):
+        with self.connection() as db:
+            return db.execute("SELECT 1 FROM notifications WHERE event_id=?", (event_id,)).fetchone() is not None
+
+    def expire(self, now):
+        # Destinations removed from config no longer have a worker calling claim.
+        with self.connection() as db:
+            db.execute("""UPDATE deliveries SET status='expired', updated_at=?, error='expired'
+                WHERE status='pending' AND event_id IN
+                (SELECT event_id FROM notifications WHERE expires_at<=?)""", (now, now))
 
     def cleanup(self, cutoff):
         with self.connection() as db:

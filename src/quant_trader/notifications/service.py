@@ -11,9 +11,10 @@ class WorkerAlreadyRunning(RuntimeError):
 
 
 class NotificationService:
-    def __init__(self, store, channels, max_attempts=5, *, retention=None):
+    def __init__(self, store, channels, max_attempts=5, *, retention=None, routes=None):
         self.store, self.channels, self.max_attempts = store, channels, max_attempts
         self.retention = dict(retention or {})
+        self.routes = routes if routes is not None else {"default": tuple(channels)}
         self.logger = get_logger()
         self.stop_event = threading.Event()
         self.threads, self.lock_file = [], None
@@ -24,7 +25,8 @@ class NotificationService:
 
     def publish(self, notification, *, related=()):
         try:
-            created = self.store.enqueue(notification, self.channels, related=related)
+            channels = self.routes.get(notification.category, self.routes["default"])
+            created = self.store.enqueue(notification, channels, related=related)
         except Exception as exc:
             self.report(f"storage_{type(exc).__name__}")
             return False
@@ -41,7 +43,7 @@ class NotificationService:
             raise WorkerAlreadyRunning("Another notification worker owns this database") from None
         self.stop_event.clear()
         try:
-            self.store.cleanup(time.time() - 14 * 86400)
+            self._cleanup()
             for channel in self.channels:
                 thread = threading.Thread(target=self._run, args=(channel,), daemon=True, name=f"notify-{channel}")
                 self.threads.append(thread)
@@ -80,7 +82,7 @@ class NotificationService:
                 try:
                     worked = self.process_once(channel)
                     if time.monotonic() - last_cleanup > 3600:
-                        self.store.cleanup(time.time() - 14 * 86400)
+                        self._cleanup()
                         last_cleanup = time.monotonic()
                 except Exception as exc:
                     self.report(f"{channel}_worker_{type(exc).__name__}")
@@ -89,6 +91,11 @@ class NotificationService:
                 self.stop_event.wait(0.05 if worked else 0.5)
         finally:
             self.channels[channel].close()
+
+    def _cleanup(self):
+        now = time.time()
+        self.store.expire(now)
+        self.store.cleanup(now - 14 * 86400)
 
     def close(self):
         self.stop_event.set()

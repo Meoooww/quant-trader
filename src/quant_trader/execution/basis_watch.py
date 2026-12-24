@@ -103,7 +103,7 @@ def risk_alarm(ledger, uid, service, current):
         key = ["OKX-risk",trade["id"],start,bucket]
         n = Notification.create(key, "模拟 BTC · 敞口未解除", f"{trade['id']} 已有 {elapsed//1000} 秒未确认配平或退出。{detail}",
                                 ttl=90, priority=1, category="alert")
-        if not service.store.rows(n.event_id):
+        if not service.store.contains(n.event_id):
             service.publish(n)
 
 

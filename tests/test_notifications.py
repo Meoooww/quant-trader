@@ -1,8 +1,12 @@
+from dataclasses import replace
+import json
 from support import Case, notice_service
-from unittest.mock import Mock
+from unittest.mock import MagicMock, Mock, patch
 import requests
+from urllib.error import URLError
 from quant_trader.notifications.channels.pushover import PushoverChannel
 
+from quant_trader.notifications.config import build_service
 from quant_trader.notifications.models import DeliveryError, Notification
 from quant_trader.notifications.service import NotificationService
 from quant_trader.notifications.store import Store
@@ -91,3 +95,63 @@ class NotificationsTest(Case):
         finally:
             other.close()
             self.service.close()
+
+    def test_route_categories_to_independent_home_assistant_destinations(self):
+        config = self.root / "setting.toml"
+        config.write_text("""
+[notifications]
+enabled = true
+[notifications.channels.trade]
+pushover = false
+xiaoai = false
+[notifications.channels.daily_digest]
+pushover = false
+xiaoai = true
+[notifications.channels.alert]
+pushover = true
+xiaoai = true
+""")
+        (self.root / "api.toml").write_text("""
+[pushover]
+token = "test"
+user = "test"
+device = "phone"
+[homeassistant]
+enabled = true
+base_url = "http://ha.local"
+token = "test-ha"
+entity_id = ["notify.speaker_1", "notify.speaker_2"]
+""")
+        first, second = MagicMock(), MagicMock()
+        first.open.return_value.__enter__.return_value.status = 200
+        second.open.side_effect = URLError(OSError(65, "no route"))
+        with patch("quant_trader.notifications.channels.xiaoai.build_opener", side_effect=[first, second]) as opener, \
+             patch("quant_trader.notifications.channels.xiaoai.ProxyHandler") as proxy:
+            service = build_service(self.root / "routing.sqlite3", config)
+        self.addCleanup(service.close)
+        self.assertEqual(opener.call_count, 2)
+        self.assertEqual(proxy.call_args_list, [(({},),), (({},),)])
+
+        for category, expected in [
+            ("general", {"pushover"}),
+            ("trade", set()),
+            ("daily_digest", {"xiaoai:notify.speaker_1", "xiaoai:notify.speaker_2"}),
+            ("alert", {"pushover", "xiaoai:notify.speaker_1", "xiaoai:notify.speaker_2"}),
+        ]:
+            notice = replace(self.notice, category=category, event_id=category)
+            self.assertTrue(service.publish(notice))
+            self.assertTrue(service.store.contains(category))
+            self.assertFalse(service.publish(notice))
+            self.assertEqual({row["channel"] for row in service.store.rows(category)}, expected)
+
+        one, two = "xiaoai:notify.speaker_1", "xiaoai:notify.speaker_2"
+        service.process_once(one, now=101)
+        service.process_once(two, now=101)
+        statuses = {r["channel"]: r["status"] for r in service.store.rows("daily_digest")}
+        self.assertEqual(statuses, {one: "accepted", two: "pending"})
+        request = first.open.call_args.args[0]
+        self.assertEqual(request.full_url, "http://ha.local/api/services/notify/send_message")
+        payload = json.loads(request.data)
+        self.assertEqual(payload["entity_id"], "notify.speaker_1")
+        self.assertEqual(json.loads(payload["message"]), [self.notice.title + "\n" + self.notice.body])
+        self.assertEqual(request.get_header("Authorization"), "Bearer test-ha")

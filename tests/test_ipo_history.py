@@ -51,6 +51,13 @@ class HistoryTest(Case):
         self.assertEqual(total["payload"]["realtime_funds_hkd"], 80000000)
         self.assertEqual(total["first_seen"], (AT + timedelta(hours=2)).isoformat())
 
+    def test_empty_cibo_margin_response_keeps_last_complete_curve(self):
+        uid, _ = self.store.record("00001", prospectus(), prediction(), AT)
+        self.store.record("00001", prospectus(), {"data": {"margin_dynamics": {"series": []}}},
+                          AT + timedelta(hours=1))
+        total = next(p for p in self.store.export(uid)["points"] if p["kind"] == "total")
+        self.assertEqual(total["payload"]["realtime_funds_hkd"], 100000000)
+
     def test_postponement_stays_in_round_and_asof_preserves_old_terms(self):
         uid, _ = self.store.record("00001", prospectus(), prediction(), AT)
         changed = prospectus()
@@ -135,6 +142,17 @@ class HistoryTest(Case):
         watch.collect(self.store, settings, next_day, client_factory=lambda **_: client, clock=lambda: next_day)
         self.assertEqual(client.candidates.call_count, 2)
 
+    def test_forced_collection_refreshes_same_daily_slot(self):
+        client = Mock()
+        client.candidates.return_value = []
+        settings = SimpleNamespace(proxy=None, days_ahead=31, codes=(), timezone=watch.HK,
+                                   send_time=watch.time(11, 0), poll_seconds=60)
+        morning = datetime(2026, 12, 10, 3, tzinfo=timezone.utc)
+        watch.collect(self.store, settings, morning, client_factory=lambda **_: client, clock=lambda: morning)
+        watch.collect(self.store, settings, morning + timedelta(minutes=1), force=True,
+                      client_factory=lambda **_: client, clock=lambda: morning + timedelta(minutes=1))
+        self.assertEqual(client.candidates.call_count, 2)
+
     def test_stale_slot_marker_requires_a_fresh_candidate_discovery(self):
         settings = SimpleNamespace(proxy=None, days_ahead=31, codes=(), timezone=watch.HK,
                                    send_time=watch.time(11, 0), poll_seconds=60)
@@ -158,7 +176,7 @@ class HistoryTest(Case):
     def test_watch_refreshes_even_when_daily_notice_is_already_queued(self):
         settings = SimpleNamespace(timezone=watch.HK, send_time=watch.time(11, 0))
         service = SimpleNamespace(store=Mock())
-        service.store.rows.return_value = [object()]
+        service.store.contains.return_value = True
         args = SimpleNamespace(action="watch")
         with patch.object(watch, "history", return_value=self.store), \
              patch.object(watch, "seed"), patch.object(watch, "collect") as collect, \
@@ -166,6 +184,15 @@ class HistoryTest(Case):
             watch.perform(settings, service, args)
         collect.assert_called_once()
         self.assertEqual(json.loads((self.root / "status.json").read_text())["state"], "collecting")
+
+    def test_manual_send_forces_collection_before_queuing(self):
+        settings = SimpleNamespace()
+        args = SimpleNamespace(action="send")
+        with patch.object(watch, "history", return_value=self.store), \
+             patch.object(watch, "seed"), patch.object(watch, "collect") as collect, \
+             patch.object(watch, "queue", return_value=("queued", None)):
+            watch.perform(settings, Mock(), args)
+        self.assertTrue(collect.call_args.kwargs["force"])
 
     def test_collection_does_not_read_history_to_fetch_missing_candidates(self):
         self.store.record("00001", prospectus(), prediction(), AT)
@@ -227,6 +254,13 @@ class HistoryTest(Case):
         self.assertEqual(payload.attachment_path, notice.attachment_path)
         parts = split_notice(replace_body(notice, "a" * 2049))
         self.assertEqual([p.attachment_path for p in parts], [notice.attachment_path, None, None])
+
+    def test_manual_send_rejects_failed_fresh_collection(self):
+        service = notice_service(self.root / "notifications.sqlite3")
+        settings = SimpleNamespace(timezone=timezone.utc, send_time=datetime.min.time(), codes=())
+        (self.root / "collection.json").write_text(json.dumps(dict(discovery_ok=True, errors=["00001 孖展失败"])))
+        state, notice = watch.queue(self.store, settings, service, AT, manual="manual")
+        self.assertEqual((state, notice), ("data_unavailable", None))
 
     def test_chart_is_png_and_does_not_change_archived_data(self):
         uid, _ = self.store.record("00001", prospectus(), prediction(), AT)

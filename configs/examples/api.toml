@@ -35,6 +35,13 @@ token = "REPLACE_WITH_APPLICATION_TOKEN"
 user = "REPLACE_WITH_USER_KEY"
 device = "REPLACE_WITH_IPHONE_DEVICE_NAME"
 
+# 小爱音箱走局域网 Home Assistant；只在类别启用 xiaoai 时读取。
+[homeassistant]
+enabled = false
+base_url = "http://homeassistant.local"
+token = "REPLACE_WITH_HA_LONG_LIVED_ACCESS_TOKEN"
+entity_id = [] # 填真实的 notify.*「播放文本」实体 ID，支持多台
+
 [opend]
 host = "127.0.0.1"
 port = 11111

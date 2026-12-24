@@ -70,7 +70,7 @@ class DailyNotice:
         if not force and local.time() < settings.send_time:
             return "not_due", None
         notice = self.create(local, ttl=until_midnight(local))
-        if service.store.rows(notice.event_id):
+        if service.store.contains(notice.event_id):
             return "already_queued", notice
 
         body = render(start)
@@ -84,7 +84,7 @@ class DailyNotice:
 def enqueue(service, notice, error=RuntimeError):
     if publish(service, notice):
         return "queued", notice
-    if service.store.rows(notice.event_id):
+    if service.store.contains(notice.event_id):
         return "already_queued", notice
     raise error(f"{notice.title}写入失败，尚未标记当日已发送")
 

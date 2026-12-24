@@ -14,7 +14,7 @@ Python 包采用源码可编辑安装。应用日志和后台进程的标准输�
 
 | 位置 | 职责 |
 | --- | --- |
-| `src/quant_trader/notifications/` | 订阅订单事件、每日通知配置和调度、生成通知、去重、待发存储、重试；`channels/` 放 Pushover |
+| `src/quant_trader/notifications/` | 订阅订单事件、每日通知配置和调度、生成通知、去重、待发存储、重试；`channels/` 放 Pushover 和 Home Assistant 小爱通道 |
 | `src/quant_trader/execution/` | 跨策略执行协调、订单核对等新增业务规则 |
 | `src/quant_trader/risk/` | 下单前限制与暂停交易规则 |
 | `src/quant_trader/portfolio/` | 组合目标和资金分配 |
@@ -97,6 +97,8 @@ var/
 
 `monitoring/services.py` 统一 LaunchAgent 配置、状态、启动、停止和重启；现有脚本保留为薄入口。`restart` 读取原安装清单，保留交易合约与截止时间；`start` 才按参数建立运行计划。
 `scripts/services.py stop-all` 按注册的服务逐个卸载本项目 LaunchAgent，并按已登记的服务命令停止 worker；launchd 操作失败时明确返回失败，避免 KeepAlive 服务被误报为已停止。
+
+每条通知统一经 `NotificationService.publish()` 写入队列；`setting.toml` 按类别独立选择 Pushover 和小爱。小爱直接调用 Home Assistant，每台音箱单独记录投递；配置见[小爱手册](runbooks/小爱-消息推送.md)。
 
 ## 策略看板与权益采样
 

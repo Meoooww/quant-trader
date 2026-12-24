@@ -24,12 +24,15 @@ def wait_delivery(service, notice, seconds):
         if service.lock_file is None:
             try_start_sender(service)
         rows = digest_delivery.rows(service.store, notice.event_id)
+        if not rows:
+            print("消息已记录；该类别没有启用的推送目标。")
+            return 0
         states = {row["status"] for row in rows}
         if (states and "pending" not in states) or time.monotonic() >= deadline:
             break
         time.sleep(0.2)
     for row in rows:
-        print(f"{row['status']} error={row['error'] or '-'}")
+        print(f"{row['channel']} {row['status']} error={row['error'] or '-'}")
     if states == {"accepted"}:
         print("推送服务已接受，设备提醒需另行核对。")
         return 0

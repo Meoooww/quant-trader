@@ -149,14 +149,16 @@ def info_module(name):
 
 
 def validate(name, args):
-    from quant_trader.notifications.config import load_settings as channel
+    from quant_trader.notifications.config import load_delivery
+
     if name not in {"daily", "ipo", "ipo2", "mac-notes"}:
         return
     settings = info_module(name).load_settings(args.config)
     if name == "daily":
         reject_if(not settings.enabled or not settings.has_content, "请在 daily-digest.toml 启用并填写名单")
-    elif not settings.enabled or channel(args.config) is None:
-        raise ValueError(f"请启用 {name} 和 setting.toml 的 notifications，并配置 api.toml 的 pushover")
+    else:
+        reject_if(not settings.enabled, f"请启用 {name}")
+    load_delivery(args.config)
 
 
 def status(name):
@@ -251,7 +253,8 @@ def main(service):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("action", choices=("plan", "install", "start", "restart", "status", "stop", "resume", "stop-all"))
     parser.add_argument("--config", default=(DIGEST_CONFIG if service in {"daily", "mac-notes"}
-                                               else IPO_CONFIG if service in {"ipo", "ipo2"} else DEFAULT_CONFIG))
+                                               else IPO_CONFIG if service in {"ipo", "ipo2"}
+                                               else DEFAULT_CONFIG))
     parser.add_argument("--days", type=float, default=7)
     parser.add_argument("--contract", default="BTC-USD_UM-261225")
     if service == "dashboards":

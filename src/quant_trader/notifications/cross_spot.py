@@ -1,4 +1,4 @@
-"""Publish cross-venue journal events to the same Pushover channel as the basis watcher."""
+"""Publish cross-venue journal events to the same notification service as the basis watcher."""
 from decimal import Decimal
 import json, time
 
@@ -49,7 +49,7 @@ class CrossNotifications:
         self.service.start()
 
     def publish(self, notice):
-        return self.service.publish(notice) or bool(self.service.store.rows(notice.event_id))
+        return self.service.publish(notice) or self.service.store.contains(notice.event_id)
 
     def collect(self, db):
         # Persist publication markers past the sender's normal 14-day retention.

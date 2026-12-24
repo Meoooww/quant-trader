@@ -12,16 +12,15 @@ class RetentionTests(Case):
     def setUp(self):
         super().setUp()
         self.config = self.root / "setting.toml"
-        self.config.write_text('[notifications.retention_seconds]\nerror=86400\nalert=86400\n')
-        self.credentials = dict(token="test", user="test", device="phone")
+        self.config.write_text('[notifications]\nenabled=true\n[notifications.retention_seconds]\nerror=86400\nalert=86400\n')
+        (self.root / "api.toml").write_text('[pushover]\ntoken="test"\nuser="test"\ndevice="phone"\n')
         self.transport = Mock()
         self.transport.post.return_value.status_code = 200
         self.transport.post.return_value.json.return_value = {"status": 1, "request": "receipt"}
         self.service = self.build()
 
     def build(self):
-        with patch("quant_trader.notifications.config.load_settings", return_value=self.credentials), \
-             patch("quant_trader.notifications.channels.pushover.requests.Session", return_value=self.transport):
+        with patch("quant_trader.notifications.channels.pushover.requests.Session", return_value=self.transport):
             service = build_service(self.root / "notifications.sqlite3", self.config)
         service.logger = Mock()
         service.report = Mock()

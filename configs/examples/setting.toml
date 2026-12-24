@@ -7,6 +7,39 @@ enabled = false
 error = 86400
 alert = 86400
 
+# 每种通知独立选择渠道。未列出的类别使用 default。
+[notifications.channels.default]
+pushover = true
+xiaoai = false
+
+[notifications.channels.trade] # 策略成交
+pushover = true
+xiaoai = false
+
+[notifications.channels.alert] # 风险
+pushover = true
+xiaoai = false
+
+[notifications.channels.error] # 异常
+pushover = true
+xiaoai = false
+
+[notifications.channels.daily_digest] # 每日通知
+pushover = true
+xiaoai = false
+
+[notifications.channels.ipo] # 港股 IPO
+pushover = true
+xiaoai = false
+
+[notifications.channels.ipo2] # 港股 IPO2
+pushover = true
+xiaoai = false
+
+[notifications.channels.mac_notes] # mac 备忘录
+pushover = true
+xiaoai = false
+
 [capital]
 [capital.cross_paxg]
 quote = "200"

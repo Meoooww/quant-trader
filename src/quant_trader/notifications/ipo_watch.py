@@ -19,7 +19,7 @@ from .jobs import run_job
 from . import digest_delivery
 
 
-IPO = digest_delivery.DailyNotice("ipo-watch", "港股IPO")
+IPO = digest_delivery.DailyNotice("ipo-watch", "港股IPO", "ipo")
 
 
 def encode(value):
@@ -181,7 +181,7 @@ def queue_report(settings, service, reports, collect_fn, now, manual_id=None, cl
         if local.time() < settings.send_time:
             return "not_due", None
     notice = IPO.create(local, manual_id, ttl=digest_delivery.until_midnight(local, minimum=1))
-    if service.store.rows(notice.event_id):
+    if service.store.contains(notice.event_id):
         return "already_queued", notice
     report, raw = collect_fn()
     finished = clock() if clock else now

@@ -149,6 +149,8 @@ class History:
             if fx is not None:
                 self._snapshot(db, identifier, "fx", fx, received, origin)
             margin = (prediction or {}).get("data", {}).get("margin_dynamics") or {}
+            if not margin.get("series"):
+                margin = {}
             if margin:
                 # Cibo returns the complete history in every successful
                 # response. Keep only that latest curve locally; repeated

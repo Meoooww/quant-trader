@@ -18,7 +18,7 @@ from .jobs import run_job
 from . import digest_delivery
 
 
-IPO2 = digest_delivery.DailyNotice("ipo-watch2", "港股IPO2")
+IPO2 = digest_delivery.DailyNotice("ipo-watch2", "港股IPO2", "ipo2")
 
 
 def directory():
@@ -119,12 +119,12 @@ def fetch_fx(prospectus, settings, at):
     return values
 
 
-def collect(store, settings, now, *, client_factory=Cibo, fx_reader=fetch_fx, clock=None):
+def collect(store, settings, now, *, client_factory=Cibo, fx_reader=fetch_fx, clock=None, force=False):
     """Sample once per daily slot; the daily slot is also the push snapshot."""
     clock = clock or (lambda: datetime.now(timezone.utc))
     slot = sample_slot(now, settings)
     slot_id, previous = stamp(slot), collection_state(store)
-    if previous.get("sample_slot") == slot_id and discovery_matches_slot(previous, settings, slot):
+    if not force and previous.get("sample_slot") == slot_id and discovery_matches_slot(previous, settings, slot):
         return previous
     path = store.path.parent / "collection.json"
     state = dict(at=stamp(now), collected=0, errors=[], issue_ids=[])
@@ -263,11 +263,13 @@ def queue(store, settings, service, now, manual=None):
     if manual is None and local.time() < settings.send_time:
         return "not_due", None
     notice = IPO2.create(local, manual)
-    if service.store.rows(notice.event_id): return "already_queued", notice
+    if service.store.contains(notice.event_id): return "already_queued", notice
     collection = collection_state(store)
     if manual is None and collection.get("sample_slot") != stamp(sample_slot(now, settings)):
         return "data_unavailable", None
-    issue_ids = collection.get("issue_ids") if manual is None else None
+    if manual is not None and (not collection.get("discovery_ok") or collection.get("errors")):
+        return "data_unavailable", None
+    issue_ids = collection.get("issue_ids")
     records = [store.export(r["id"], now) for r in active(store, settings, now, issue_ids)]
     if not records and (not collection.get("discovery_ok") or collection.get("errors")):
         return "data_unavailable", None
@@ -284,9 +286,10 @@ def perform(settings, service, args):
     store = history()
     seed(store)
     now = datetime.now(timezone.utc)
-    if args.action in {"watch", "once"}:
-        write_json(store.path.parent / "status.json", dict(at=stamp(now), state="collecting"))
-        collect(store, settings, now)
+    if args.action in {"watch", "once", "send"}:
+        if args.action != "send":
+            write_json(store.path.parent / "status.json", dict(at=stamp(now), state="collecting"))
+        collect(store, settings, now, force=args.action == "send")
         now = datetime.now(timezone.utc)
     if args.action == "preview":
         records = [store.export(r["id"], now) for r in active(store, settings, now)]

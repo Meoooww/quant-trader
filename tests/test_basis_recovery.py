@@ -212,7 +212,7 @@ class RecoveryTests(Case):
                 self.assertFalse(check["residual_accepted"])
                 self.assertEqual(self.ledger.active("OKX_DEMO/42"), self.trade)
                 service = Mock()
-                service.store.rows.return_value = []
+                service.store.contains.return_value = False
                 risk_alarm(self.ledger, "42", service, self.tick)
                 service.publish.assert_called_once()
                 self.g.order.assert_not_called()

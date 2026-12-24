@@ -305,6 +305,6 @@ class Ledger:
                               (trade,)).fetchall()
         for row in rows:
             n = Notification(**json.loads(row["notice"]))
-            if service.publish(n) or service.store.rows(n.event_id):
+            if service.publish(n) or service.store.contains(n.event_id):
                 with self.connection() as db:
                     db.execute("UPDATE events SET published=1 WHERE seq=?", (row["seq"],))
