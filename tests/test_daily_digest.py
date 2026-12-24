@@ -9,7 +9,7 @@ from zoneinfo import ZoneInfo
 
 
 from quant_trader.data.digest_quotes import PublicQuotes, Quote
-from quant_trader.notifications.daily_digest import queue_daily, run
+from quant_trader.notifications.daily_digest import _http_session, perform, queue_daily, run
 from quant_trader.notifications.digest_config import DigestSettings, Item, load_digest
 from quant_trader.notifications.service import NotificationService, WorkerAlreadyRunning
 from quant_trader.notifications.store import Store
@@ -44,6 +44,45 @@ class ConfigAndFormatTest(Case):
         for clock in ("25:00", "8:00", "08:00:01"):
             with self.subTest(clock=clock), self.assertRaises(ValueError):
                 self.config(f'send_time = "{clock}"\ntimezone = "Asia/Shanghai"')
+
+    def test_ipo_calendar_is_loaded_from_sibling_ipo_config(self):
+        from quant_trader.settings import IPO_CONFIG
+        ipo = self.root / IPO_CONFIG.name
+        self.path.write_text('send_time="08:00"\ntimezone="Asia/Shanghai"\n')
+        ipo.write_text('[ipo_calendar]\nmarkets=["HK"]\ndays_back=2\ndays_ahead=5\nfocus=["HK:00977"]\n')
+        settings = load_digest(self.path)
+        self.assertEqual(settings.ipo_calendar.markets, ("HK",))
+        self.assertEqual(settings.ipo_calendar.days_back, 2)
+        self.assertEqual(settings.ipo_calendar.focus, ("HK:00977",))
+        with self.assertRaises(ValueError):
+            self.config('send_time="08:00"\ntimezone="Asia/Shanghai"\n[ipo_calendar]\nmarkets=[]\n')
+
+
+class DailyProxyTest(Case):
+    def test_preview_reads_selected_api_for_both_sources_on_every_run(self):
+        config = self.root / "api.toml"
+        args = SimpleNamespace(action="preview", offline=False, config=self.root / "daily-digest.toml")
+        env_proxy = "http://environment.invalid:7890"
+        for setting, expected in [("", env_proxy), ('proxy = ""', None),
+                                  ('proxy = "http://127.0.0.1:7890"', "http://127.0.0.1:7890")]:
+            config.write_text("[daily_digest]\n" + setting)
+            def inspect(settings, reader, now, ipo_reader):
+                for session in (reader.session, ipo_reader.session):
+                    route = session.merge_environment_settings("https://example.com", {}, False, True, None)
+                    self.assertEqual(route["proxies"].get("https"), expected)
+                return "preview"
+            with self.subTest(setting=setting), patch.dict("os.environ", {"HTTPS_PROXY": env_proxy}, clear=True), \
+                    patch("quant_trader.notifications.daily_digest.render_message", side_effect=inspect) as render, \
+                    patch("builtins.print"):
+                self.assertEqual(perform(BASE, None, args), 0)
+                render.assert_called_once()
+
+    def test_invalid_proxy_fails_before_fetching(self):
+        config = self.root / "api.toml"
+        for setting in ('proxy = true', 'proxy = "localhost:7890"', 'porxy = "http://localhost:7890"'):
+            config.write_text("[daily_digest]\n" + setting)
+            with self.subTest(setting=setting), self.assertRaises(ValueError):
+                _http_session(config)
 
 
 class PublicQuotesTest(unittest.TestCase):
@@ -121,7 +160,7 @@ class DailyDeliveryTest(Case):
         args = SimpleNamespace(action="send", config="unused", offline=False,
                                notification_config=None, wait=3)
         sender = service or NotificationService(Store(self.path), {"pushover": self.channel})
-        with patch("quant_trader.notifications.daily_digest.load_digest",
+        with patch("quant_trader.notifications.daily_digest.load_settings",
                    return_value=replace(BASE, enabled=False, items=(STOCK, *extra_items))), \
              patch("quant_trader.notifications.jobs.build_service", return_value=sender), \
              patch.object(PublicQuotes, "read", return_value=Quote(Decimal(price), "USD", NOW, "Yahoo")) as read, \

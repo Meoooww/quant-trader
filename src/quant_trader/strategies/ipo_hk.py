@@ -7,6 +7,7 @@ from decimal import Decimal
 import json
 from zoneinfo import ZoneInfo
 
+from quant_trader.validation import reject_if
 from quant_trader.data.cibo import source_date
 from .ipo_config import number, positive
 
@@ -19,24 +20,20 @@ def annual_financials(prospectus, rule):
     view = prospectus.get("financial_view") or {}
     units = {"unit": 1, "one": 1, "thousand": 1000, "million": 1000000, "billion": 1000000000}
     unit = units.get(view.get("unit"))
-    if unit is None:
-        raise ValueError("财报单位缺失或无法识别")
+    reject_if(unit is None, "财报单位缺失或无法识别")
     income = next((s for s in view.get("statements", []) if s.get("type") == "income"), None)
-    if income is None:
-        raise ValueError("缺少利润表")
-    periods = income.get("periods", [])
-    years = [str(y) for y in periods if len(str(y)) == 4 and str(y).isdigit()]
+    reject_if(income is None, "缺少利润表")
+    periods = list(map(str, income.get("periods", [])))
+    years = [y for y in periods if len(y) == 4 and y.isdigit()]
     year = str(rule["financial_year"]) if "financial_year" in rule else max(years, default="")
-    if year not in years:
-        raise ValueError("缺少指定全年财报，不能使用半年数据替代")
-    index = [str(p) for p in periods].index(year)
+    reject_if(year not in years, "缺少指定全年财报，不能使用半年数据替代")
+    index = periods.index(year)
     rows = {r["key"]: r for r in income.get("rows", [])}
     result = {"year": year, "currency": view.get("currency"), "source_unit": view["unit"]}
     for key in ("revenue", "net_profit_attributable"):
         row = rows.get(key)
         if row is not None:
-            if len(row.get("cells", [])) != len(periods):
-                raise ValueError("财报期间与数据列数不一致")
+            reject_if(len(row.get("cells", [])) != len(periods), "财报期间与数据列数不一致")
             result[key] = number(row["cells"][index], key) * unit
     return result
 
@@ -46,22 +43,19 @@ def subscription_tiers(prospectus, lot):
     # subscription schedule from the prospectus, never infer legal share amounts.
     raw = prospectus.get("details", {}).get("subscription_tiers")
     rows = json.loads(raw) if isinstance(raw, str) else raw
-    if not isinstance(rows, list) or not rows:
-        raise ValueError("缺少招股书合法申请档位")
+    reject_if(not isinstance(rows, list) or not rows, "缺少招股书合法申请档位")
     shares = sorted({positive(row["shares"], "申请股数") for row in rows})
-    if any(n != n.to_integral_value() or n % lot for n in shares):
-        raise ValueError("申请档位与每手股数不一致")
+    reject_if(any(n != n.to_integral_value() or n % lot for n in shares), "申请档位与每手股数不一致")
     return shares
 
 
 def funded_plans(prospectus, price, lot, raw):
-    shares = subscription_tiers(prospectus, lot)
-    capital = positive(raw["account"]["capital_hkd"])
+    shares, capital = subscription_tiers(prospectus, lot), positive(raw["account"]["capital_hkd"])
     fees, finance = raw["fees"], raw["financing"]
     buy_rate = number(raw["trading_fees"]["buy_rate"])
     result = {}
-    for name, fee_key in (("cash", "cash_subscription_hkd"), ("financing", "financing_subscription_hkd")):
-        fee = number(fees[fee_key])
+    for name in ("cash", "financing"):
+        fee = number(fees[f"{name}_subscription_hkd"])
         leverage = D(1) if name == "cash" else positive(finance["total_leverage"])
         best = None
         for quantity in shares:
@@ -81,8 +75,7 @@ def funded_plans(prospectus, price, lot, raw):
 def sale_prices(method, prospectus, rule, market, total_shares):
     evidence = {}
     if method == "ah":
-        if not rule.get("a_symbol"):
-            raise ValueError("待配置 A 股代码")
+        reject_if(not rule.get("a_symbol"), "待配置 A 股代码")
         fx = market.fx("CNY", rule)
         a_hkd = market.price(rule["a_symbol"]) * fx
         if "ah_discount_range" in rule:
@@ -90,13 +83,11 @@ def sale_prices(method, prospectus, rule, market, total_shares):
             evidence["discount_source"] = "用户配置"
         else:
             peers = rule.get("ah_peers", [])
-            if not peers:
-                raise ValueError("待配置 AH 同行或折价区间")
+            reject_if(not peers, "待配置 AH 同行或折价区间")
             discounts = [1 - market.price(p["h"]) / (market.price(p["a"]) * fx) for p in peers]
             low, high = min(discounts), max(discounts)
             evidence["peer_discounts"] = discounts
-        if not 0 <= low <= high < 1:
-            raise ValueError("同行 AH 折价不在 0–100% 内")
+        reject_if(not 0 <= low <= high < 1, "同行 AH 折价不在 0–100% 内")
         evidence.update(a_price_hkd=a_hkd, hkd_per_cny=fx, discount_low=low, discount_high=high)
         return a_hkd * (1 - high), a_hkd * (1 - low), evidence
     financial = annual_financials(prospectus, rule)
@@ -132,16 +123,13 @@ def evaluate(candidate, prospectus, prediction, settings, market, now):
     if candidate.market == "HK" and settings.valuation:
         # All HK candidates use the same multiples, including newly discovered
         # ones. Per-stock financial/allocation inputs remain independent.
+        rule = {k: v for k, v in rule.items() if k not in {"pe_range", "ps_range", "pe_peers"}}
+        rule["methods"] = ["pe", "ps"]
         if settings.valuation.get("mode") == "peer_median":
-            rule.update(methods=["pe", "ps"], valuation_mode="peer_median")
-            rule.pop("pe_range", None)
-            rule.pop("ps_range", None)
+            rule["valuation_mode"] = "peer_median"
         else:
-            rule.update(pe_range=[settings.valuation["pe"]] * 2,
-                        ps_range=[settings.valuation["ps"]] * 2,
-                        methods=["pe", "ps"],
-                        multiple_source="全局统一假设")
-        rule.pop("pe_peers", None)
+            rule.update({k + "_range": [settings.valuation[k]] * 2 for k in rule["methods"]})
+            rule["multiple_source"] = "全局统一假设"
     result = {"market": candidate.market, "code": candidate.code, "name": candidate.name,
               "rule_version": RULE_VERSION, "status": "partial", "issues": [], "warnings": [],
               "size": "待分类", "event": "日程待确认", "allocation": None, "valuations": [],
@@ -186,23 +174,19 @@ def evaluate(candidate, prospectus, prediction, settings, market, now):
         return result
     try:
         data = prediction.get("data") or {}
-        if data.get("stock_code") != candidate.code:
-            raise ValueError("预测数据缺失或代码不匹配")
+        reject_if(data.get("stock_code") != candidate.code, "预测数据缺失或代码不匹配")
         for key, expected in (("lot_size", lot), ("price", price), ("hk_public_shares", public)):
-            if positive(data.get(key), key) != expected:
-                raise ValueError("招股资料与预测数据不一致：" + key)
+            reject_if(positive(data.get(key), key) != expected, "招股资料与预测数据不一致：" + key)
         margin = data.get("margin_dynamics") or {}
         stamp = margin.get("observed_at")
         at = datetime.fromisoformat(stamp)
         if at.tzinfo is None:
             at = at.replace(tzinfo=ZoneInfo("Asia/Hong_Kong"))
-        if not -60 <= (now - at).total_seconds() <= float(settings.margin_max_age_hours) * 3600:
-            raise ValueError("孖展数据已过期或时间无效")
+        reject_if(not -60 <= (now - at).total_seconds() <= float(settings.margin_max_age_hours) * 3600, "孖展数据已过期或时间无效")
         multiple = positive(margin.get("forecast_final_multiple"), "预测孖展倍数")
         reallocated = number(rule.get("reallocated_shares", 0), "调拨股数", 0)
         final_public = public + reallocated
-        if final_public > total or final_public % lot:
-            raise ValueError("调拨后公配股数无效")
+        reject_if(final_public > total or final_public % lot, "调拨后公配股数无效")
         a_ratio = number(rule.get("a_share_ratio", "0.5"))
         b_to_a = positive(rule.get("b_to_a_demand_ratio", "3.5"))
         demand_money = price * public * multiple
@@ -216,8 +200,7 @@ def evaluate(candidate, prospectus, prediction, settings, market, now):
                                 "source_field": "data.margin_dynamics.forecast_final_multiple"}
         if "application_shares" in rule:
             quantity = positive(rule["application_shares"])
-            if quantity not in subscription_tiers(prospectus, lot):
-                raise ValueError("个人申请股数不在合法档位")
+            reject_if(quantity not in subscription_tiers(prospectus, lot), "个人申请股数不在合法档位")
             if quantity * price > 5000000:
                 result["warnings"].append("个人申请属于乙组，未套用甲组平均获配率")
             else:
@@ -241,8 +224,7 @@ def evaluate(candidate, prospectus, prediction, settings, market, now):
             buy_cost = lot * price * number(costs["buy_rate"])
             profits = {}
             for name, plan in result["plans"].items():
-                if plan is None:
-                    continue
+                if plan is None: continue
                 fixed = buy_cost + number(costs["sell_fixed_hkd"]) + plan["subscription_fee"] + plan["interest"]
                 profits[name] = [(sell - price) * lot - sell * lot * number(costs["sell_rate"]) - fixed for sell in (low, high)]
             result["valuations"].append({"method": method, "sale_price_low": low, "sale_price_high": high,
@@ -256,10 +238,7 @@ def evaluate(candidate, prospectus, prediction, settings, market, now):
     if cash_ranges:
         low, high = min(p[0] for p in cash_ranges), max(p[1] for p in cash_ranges)
         result["decision"] = ("收益区间含亏损" if low <= 0 <= high else "一手净利润为负" if high < 0 else "一手净利润为正")
-        if not rule.get("risk_reviewed", False):
-            result["decision"] += "，待人工复查风险"
-        else:
-            result["decision"] += "，人工决定是否申购"
+        result["decision"] += "，人工决定是否申购" if rule.get("risk_reviewed") else "，待人工复查风险"
     if not result["issues"]:
         result["status"] = "ok"
     elif result["decision"] != "待补数据":

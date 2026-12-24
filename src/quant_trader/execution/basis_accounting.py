@@ -3,7 +3,7 @@ import json
 
 from quant_trader.execution.cross_orders import entries
 from quant_trader.runtime_paths import PATHS
-from quant_trader.strategies.btc_basis import dec
+from quant_trader.validation import dec, reject_if
 
 
 def cross_spot_changes(gateway, uid, start, end):
@@ -18,11 +18,9 @@ def cross_spot_changes(gateway, uid, start, end):
                 owner = dict(strategy="cross-spot", environment="demo", account=uid,
                              trade=record.get("id", path.stem), side=side,
                              source="recovery" if isinstance(reference, int) else "original")
-                if oid in known:
-                    raise ValueError("跨平台订单重复归属，无法确认账户账单")
+                reject_if(oid in known, "跨平台订单重复归属，无法确认账户账单")
                 known[oid] = owner
-    if not known:
-        return dec(0), []
+    if not known: return dec(0), []
     bills, cursors = {}, set()
     params = dict(ccy="BTC", instType="SPOT", type="2", begin=str(start), end=str(end), limit="100")
     while True:
@@ -34,14 +32,11 @@ def cross_spot_changes(gateway, uid, start, end):
                 # balChg already includes any BTC fee. One bill is counted once.
                 bill = {k: row[k] for k in ("billId", "ordId", "ts", "balChg")}
                 bill.update(known[row["ordId"]])
-                if row["billId"] in bills and bills[row["billId"]] != bill:
-                    raise ValueError("同一账户账单内容冲突")
+                reject_if(row["billId"] in bills and bills[row["billId"]] != bill, "同一账户账单内容冲突")
                 bills[row["billId"]] = bill
-        if len(page) < 100:
-            break
+        if len(page) < 100: break
         cursor = page[-1]["billId"]
-        if cursor in cursors:
-            raise ValueError("OKX 账户账单分页未前进")
+        reject_if(cursor in cursors, "OKX 账户账单分页未前进")
         cursors.add(cursor)
         params["after"] = cursor
     return sum((dec(row["balChg"]) for row in bills.values()), dec(0)), list(bills.values())

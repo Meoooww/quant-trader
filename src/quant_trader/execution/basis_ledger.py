@@ -1,12 +1,18 @@
 """One durable decision and an append-only order/fill journal per simulated pair."""
 import json
 import time
-from quant_trader.storage import database
+from datetime import datetime, timezone
 from hashlib import sha256
 from pathlib import Path
 
 from quant_trader.notifications.models import Notification
-from quant_trader.strategies.btc_basis import dec, evaluate, number, positive, stamp, treasury
+from quant_trader.storage import database
+from quant_trader.strategies.btc_basis import evaluate, treasury
+from quant_trader.validation import dec, number, positive, reject_if
+
+
+def stamp(ms):
+    return datetime.fromtimestamp(ms / 1000, timezone.utc).isoformat(timespec="seconds")
 
 
 def encode(obj):
@@ -19,13 +25,11 @@ def client_id(trade, leg):
 
 class Position:
     def __init__(self, plan, start):
-        self.plan = plan
-        self.start = start
+        self.plan, self.start = plan, start
         self.currency = plan.get("currency", "USDT")
         self.spot = self.short = self.short_cost = dec(0)
         self.spot_flow = self.future_pnl = self.fees = dec(0)
-        self.margin = dec(plan["margin"])
-        self.transferred = dec(0)
+        self.margin, self.transferred = dec(plan["margin"]), dec(0)
         self.orders = {}
         self.warning = self.liquidated = self.delivered = False
         self.close = None
@@ -43,10 +47,8 @@ class Position:
     def report(self):
         cash = dec(self.plan["capital"]) + self.spot_flow + self.future_pnl - self.fees
         margin = self.margin if self.short else dec(0)
-        net = dec(0)
-        since = None
-        exposed_ms = 0
-        ever_paired = False
+        net, since = dec(0), None
+        exposed_ms, ever_paired = 0, False
         for ts, change, paired in sorted(self.fill_deltas, key=lambda row: row[0]):
             net += change
             if net and since is None:
@@ -64,8 +66,7 @@ class Position:
                     warning=self.warning, liquidated=self.liquidated, settlement=self.close)
 
     def apply(self, kind, data, ts):
-        if self.close:
-            raise ValueError("交易已结清")
+        reject_if(self.close, "交易已结清")
         if kind == "order":
             oid = data["oid"]
             if oid in self.orders or data["leg"] not in ("spot", "future") or data["side"] not in ("buy", "sell"):
@@ -82,34 +83,26 @@ class Position:
                                      bool(self.spot and self.spot == self.short)))
             return message
         elif kind == "status":
-            order = self.orders[data["oid"]]
-            status = data["status"]
-            if status not in ("rejected", "cancelled", "unknown", "filled", "pending"):
-                raise ValueError("Invalid order status")
-            if status == "filled" and order["remaining"]:
-                raise ValueError("缺少逐笔成交，需核对")
-            if order["status"] == "filled" and status != "filled":
-                raise ValueError("终态回报矛盾")
+            order, status = self.orders[data["oid"]], data["status"]
+            reject_if(status not in ("rejected", "cancelled", "unknown", "filled", "pending"), "Invalid order status")
+            reject_if(status == "filled" and order["remaining"], "缺少逐笔成交，需核对")
+            reject_if(order["status"] == "filled" and status != "filled", "终态回报矛盾")
             order["status"] = status
             if status in ("rejected", "cancelled", "unknown"):
                 label = {"rejected": "拒单", "cancelled": "已撤单", "unknown": "委托状态未知"}[status]
                 return f"{label} {data.get('reason', '')} {self.exposure_text()}"
         elif kind == "transfer":
             amount = positive(data["amount"])
-            if self.transferred + amount > dec(self.plan["reserve"]):
-                raise ValueError("划转超过预留现金")
+            reject_if(self.transferred + amount > dec(self.plan["reserve"]), "划转超过预留现金")
             self.transferred += amount
             self.margin += amount
         elif kind == "paired":
             qty = positive(data["qty_btc"])
-            if self.pending or self.spot != qty or self.short != qty:
-                raise ValueError("两腿成交尚未匹配")
+            reject_if(self.pending or self.spot != qty or self.short != qty, "两腿成交尚未匹配")
             return f"已核对双腿配平，现货和期货空头各 {number(qty)} BTC，净敞口 0 BTC"
         elif kind == "mark":
-            self.spot_mark = positive(data["spot_px"])
-            self.future_mark = positive(data["px"])
-            equity = dec(data["equity"])
-            maintenance = positive(data["maintenance"])
+            self.spot_mark, self.future_mark = positive(data["spot_px"]), positive(data["px"])
+            equity, maintenance = dec(data["equity"]), positive(data["maintenance"])
             threshold = maintenance * positive(self.plan["warn_ratio"])
             warning = equity <= threshold
             crossed = warning and not self.warning
@@ -124,18 +117,14 @@ class Position:
             self.margin += self.short_cost - self.short * price - dec(data["fee"])
             self.fees += dec(data["fee"])
             self.short = self.short_cost = dec(0)
-            self.liquidated = kind == "liquidation"
-            self.delivered = kind == "delivery"
+            self.liquidated, self.delivered = kind == "liquidation", kind == "delivery"
             return ("模拟强平" if self.liquidated else "合约到期交割") + " " + self.exposure_text()
         elif kind == "close":
-            if self.spot or self.short or self.pending:
-                raise ValueError("尚有持仓或委托")
-            fx = positive(data["fx"])
-            capital = dec(self.plan["capital"])
+            reject_if(self.spot or self.short or self.pending, "尚有持仓或委托")
+            fx, capital = positive(data["fx"]), dec(self.plan["capital"])
             principal = capital * dec(self.plan["fx"])
             end_balance = capital + self.spot_flow + self.future_pnl - self.fees
-            net = end_balance * fx - principal
-            bond = treasury(principal, self.plan["rate"], self.start, ts)
+            net, bond = end_balance * fx - principal, treasury(principal, self.plan["rate"], self.start, ts)
             self.close = dict(spot_pnl=self.spot_flow, future_pnl=self.future_pnl, fees=self.fees,
                               **{f"cash_{self.currency.lower()}":end_balance}, end_usd=end_balance*fx, net_usd=net,
                               bond_usd=bond, edge_usd=net-bond, end_ts=ts, fx=fx)
@@ -160,8 +149,7 @@ class Position:
     def fill(self, data):
         order = self.orders[data["oid"]]
         size, price, fee = positive(data["qty"]), positive(data["px"]), dec(data["fee"])
-        if size > order["remaining"]:
-            raise ValueError("成交量超过委托量")
+        reject_if(size > order["remaining"], "成交量超过委托量")
         sign = 1 if order["side"] == "buy" else -1
         if order["leg"] == "spot":
             self.spot += sign * size
@@ -173,8 +161,7 @@ class Position:
                 self.short += btc
                 self.short_cost += btc * price
             else:
-                if btc > self.short:
-                    raise ValueError("买回超过空头持仓")
+                reject_if(btc > self.short, "买回超过空头持仓")
                 cost = self.short_cost * btc / self.short
                 self.future_pnl += cost - btc * price
                 self.margin += cost - btc * price
@@ -188,8 +175,7 @@ class Position:
                 self.margin -= fee
         else:
             raise ValueError("手续费币种需人工核对")
-        if self.spot < 0:
-            raise ValueError("现货卖出超过可用持仓")
+        reject_if(self.spot < 0, "现货卖出超过可用持仓")
         order["filled"] += size
         order["remaining"] -= size
         if not order["remaining"]:
@@ -256,8 +242,7 @@ class Ledger:
 
     def _load(self, db, trade):
         row = db.execute("SELECT * FROM trades WHERE id=?", (trade,)).fetchone()
-        if not row:
-            raise ValueError("找不到交易编号")
+        reject_if(not row, "找不到交易编号")
         inputs = json.loads(row["input"])
         state = Position(inputs["plan"], row["start"])
         events = []
@@ -288,12 +273,10 @@ class Ledger:
             db.execute("BEGIN IMMEDIATE")
             old = db.execute("SELECT kind,data FROM events WHERE trade=? AND key=?", (trade,key)).fetchone()
             if old:
-                if old["kind"] != kind or old["data"] != encode(data):
-                    raise ValueError("同一事件编号对应不同内容，需核对")
+                reject_if(old["kind"] != kind or old["data"] != encode(data), "同一事件编号对应不同内容，需核对")
                 return False
             row, state, _ = self._load(db, trade)
-            if not row["active"] or ts < row["start"]:
-                raise ValueError("交易未开始或已结束")
+            reject_if(not row["active"] or ts < row["start"], "交易未开始或已结束")
             message = state.apply(kind, data, ts)
             notice = None
             # Confirmed zero-fill cancellations/rejections and empty closes stay in the ledger only.

@@ -6,75 +6,64 @@ is excluded, so the curve isolates gains/losses caused by strategy trades.
 """
 from datetime import datetime
 from decimal import Decimal
-import json
-import logging
-import time
+import json, logging, time
+from quant_trader.validation import reject_if
 from quant_trader.storage import database as connect_database
 from quant_trader.settings import DEFAULT_CONFIG, section as config_section
 
 from quant_trader.runtime_paths import PATHS
-from quant_trader.execution.cross_orders import entries, movements
+from quant_trader.execution.cross_orders import entries, movements, journal as records_in, paper_plan
 
 LOG = logging.getLogger(__name__)
 ZERO = Decimal(0)
 CONFIG = DEFAULT_CONFIG
 
 
-def millis(value):
-    return int(datetime.fromisoformat(value).timestamp() * 1000)
+def millis(value): return int(datetime.fromisoformat(value).timestamp() * 1000)
 
 
 def journal(asset, paths=PATHS):
     """Return actual native-currency movements, never expected plan profits."""
     quote, base, uncertain = ZERO, ZERO, False
-    first_ts = None
-    reference = None
+    first_ts = reference = None
     if asset == "BTC":
-        records = [json.loads(p.read_text()) for p in paths.cross_journal("demo").glob("*.json")]
+        records = (r for _, r in records_in(paths.cross_journal("demo")))
         records = sorted((r for r in records if r.get("asset") == asset and r.get("mode") in ("open", "drill")),
                          key=lambda r: r["books"]["binance"]["received_at"])
         for row in records:
             if first_ts is None:
-                first_ts = millis(row["books"]["binance"]["received_at"])
-                reference = book_mark(row["books"])
+                first_ts, reference = millis(row["books"]["binance"]["received_at"]), book_mark(row["books"])
             uncertain |= row.get("state") == "attention"
             for _, side, order in entries(row):
                 if not order:
                     uncertain = True
                     continue
                 fills = order.get("fills", [])
-                if sum((Decimal(str(f[1])) for f in fills), ZERO) != Decimal(str(order.get("qty", 0))):
-                    uncertain = True
-                if not order.get("terminal"):
-                    uncertain = True
-                if any(f[3] not in (asset, "USDT") and Decimal(str(f[4])) for f in fills):
-                    raise ValueError("手续费币种尚无估值")
+                filled = sum((Decimal(str(f[1])) for f in fills), ZERO)
+                uncertain |= not order.get("terminal") or filled != Decimal(str(order.get("qty", 0)))
+                reject_if(any(f[3] not in (asset, "USDT") and Decimal(str(f[4])) for f in fills), "手续费币种尚无估值")
                 delta = movements(asset, side, fills)
                 base += delta[asset]
                 quote += delta["USDT"]
             # plan.rebalance is an estimate, not proof of an actual transfer fee.
-    else:
-        if paths.paper_wallet.exists():
-            with connect_database(paths.paper_wallet, readonly=True) as db:
-                rows = db.execute("SELECT ts,snapshot FROM trades ORDER BY id").fetchall()
-            for ts, raw in rows:
-                record = json.loads(raw)
-                if first_ts is None:
-                    first_ts, reference = millis(ts), book_mark(record["books"])
-                plan = next(p for p in record["plans"] if p["buy"] == record["buy"])
-                for delta in plan["delta"].values():
-                    quote += Decimal(str(delta.get("USDT", 0)))
-                    base += Decimal(str(delta.get(asset, 0)))
+    elif paths.paper_wallet.exists():
+        with connect_database(paths.paper_wallet, readonly=True) as db:
+            rows = db.execute("SELECT ts,snapshot FROM trades ORDER BY id").fetchall()
+        for ts, raw in rows:
+            record = json.loads(raw)
+            if first_ts is None:
+                first_ts, reference = millis(ts), book_mark(record["books"])
+            for delta in paper_plan(record)["delta"].values():
+                quote += Decimal(str(delta.get("USDT", 0)))
+                base += Decimal(str(delta.get(asset, 0)))
     return dict(quote=quote, base=base, uncertain=uncertain, first_ts=first_ts, reference=reference)
 
 
 def book_mark(books):
     # Same market environments as the executor; a common mark avoids treating
     # inventory relocation between venues as an instant valuation gain.
-    mids = [(Decimal(str(b["bids"][0][0])) + Decimal(str(b["asks"][0][0]))) / 2
-            for b in books.values()]
-    if not mids or any(not m.is_finite() or m <= 0 for m in mids):
-        raise ValueError("无有效估值价格")
+    mids = [(Decimal(str(b["bids"][0][0])) + Decimal(str(b["asks"][0][0]))) / 2 for b in books.values()]
+    reject_if(not mids or any(not m.is_finite() or m <= 0 for m in mids), "无有效估值价格")
     return sum(mids, ZERO) / len(mids)
 
 
@@ -87,10 +76,8 @@ def allocation(asset, path=CONFIG):
     result = {key: str(section.get(key, "0")) for key in ("quote", "base")}
     for value in result.values():
         n = Decimal(value)
-        if not n.is_finite() or n < 0:
-            raise ValueError("策略分配资金须为非负数")
-    if not any(Decimal(v) for v in result.values()):
-        raise ValueError("策略分配资金不能全为零")
+        reject_if(not n.is_finite() or n < 0, "策略分配资金须为非负数")
+    reject_if(not any(Decimal(v) for v in result.values()), "策略分配资金不能全为零")
     return result
 
 
@@ -100,8 +87,7 @@ def database(asset, paths=PATHS, *, instance="binance-okx-main"):
 
 
 def sample(asset, price, at, *, paths=PATHS, config=CONFIG):
-    flows = journal(asset, paths)
-    allocated = allocation(asset, config)
+    flows, allocated = journal(asset, paths), allocation(asset, config)
     path = database(asset, paths)
     path.parent.mkdir(parents=True, exist_ok=True)
     with connect_database(path, timeout=2) as db:
@@ -118,8 +104,7 @@ def sample(asset, price, at, *, paths=PATHS, config=CONFIG):
             db.execute("INSERT INTO baseline VALUES(1,?,?,?,?)",
                        (flows["first_ts"] or at, str(capital), json.dumps(allocated, sort_keys=True), str(reference)))
         elif baseline is not None:
-            if allocated != json.loads(baseline[1]):
-                raise ValueError("分配资金已变更，须登记资金流后再更新估值")
+            reject_if(allocated != json.loads(baseline[1]), "分配资金已变更，须登记资金流后再更新估值")
             capital = Decimal(baseline[0])
         else:
             capital = None
@@ -130,25 +115,22 @@ def sample(asset, price, at, *, paths=PATHS, config=CONFIG):
 
 def read(asset, paths=PATHS, *, instance="binance-okx-main", full_history=False):
     path = database(asset, paths, instance=instance)
-    if not path.exists():
-        return None
+    if not path.exists(): return None
     with connect_database(path, readonly=True, timeout=2) as db:
         db.execute("BEGIN")
         baseline = db.execute("SELECT ts,capital FROM baseline WHERE id=1").fetchone()
         rows = db.execute("SELECT ts,equity,pnl,uncertain FROM samples ORDER BY ts").fetchall()
-    if not rows:
-        return None
+    if not rows: return None
     latest = rows[-1]
     # Keep one sample per hour for older data while retaining the most recent
     # day at collection resolution. Persisted samples remain untouched.
-    selected = {}
-    for row in rows:
-        bucket = row[0] if full_history or row[0] >= latest[0] - 86400_000 else row[0] // 3600_000 * 3600_000
-        selected[bucket] = row
+    cutoff = latest[0] - 86_400_000
+    selected = {ts if full_history or ts >= cutoff else ts // 3_600_000 * 3_600_000: (ts, equity)
+                for ts, equity, _, _ in rows}
     points = []
-    for ts, equity, _, uncertain in selected.values():
+    for ts, equity in selected.values():
         if equity is not None:
-            points.append(dict(ts=ts, value=equity, gap=bool(points and ts-points[-1]["ts"] > 3*3600_000)))
+            points.append(dict(ts=ts, value=equity, gap=bool(points and ts - points[-1]["ts"] > 10_800_000)))
     return dict(start=baseline[0] if baseline else None, budget=baseline[1] if baseline else None,
                 pnl=latest[2], asof=latest[0], pending=bool(latest[3]), points=points,
                 history=[dict(ts=ts, equity=equity, pnl=pnl, pending=bool(pending))
@@ -158,16 +140,14 @@ def read(asset, paths=PATHS, *, instance="binance-okx-main", full_history=False)
 
 def collect(stop):
     # Import adapters only in the sampler, never while rendering an HTTP page.
-    from quant_trader.execution.cross_spot import capture, public_paper
-    from quant_trader.gateways.binance.cross_spot import BinanceSpot
-    from quant_trader.gateways.okx.cross_spot import OKXSpot
+    from quant_trader.execution.cross_spot import adapters, capture, public_paper
     venues = None
     while not stop.is_set():
         for asset in ("BTC", "PAXG"):
             try:
                 if asset == "BTC":
                     if venues is None:
-                        venues = {"binance": BinanceSpot(asset), "okx": OKXSpot(asset)}
+                        venues = adapters(asset)
                     books = capture({key: venue.book for key, venue in venues.items()})
                 else:
                     books = public_paper("PAXG", Decimal("0.002"), ZERO)["books"]

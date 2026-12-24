@@ -20,10 +20,14 @@ Python 包采用源码可编辑安装。应用日志和后台进程的标准输�
 | `src/quant_trader/portfolio/` | 组合目标和资金分配 |
 | `src/quant_trader/data/` | 行情、新闻采集与标准化 |
 | `src/quant_trader/backtesting/` | 复用框架的回测装配与评估 |
-| `configs/examples/` | setting.toml、daily-digest.toml、api.toml 三份无密钥模板 |
-| `configs/local/` | 三份同名本机配置，全部已加入忽略规则；凭据仅在 api.toml |
+| `configs/examples/` | setting.toml、ipo.toml、daily-digest.toml、api.toml 四份无密钥模板 |
+| `configs/local/` | 四份同名本机配置，全部已加入忽略规则；凭据仅在 api.toml |
 | `research/` | 研究实验与 Notebook |
 | `var/` | 新增运行数据、通知数据库、回测报告，不提交 Git |
+
+`validation.py` 负责数值校验和十进制文本格式。`market.py` 计算盘口深度和双腿共同数量步长，网关、策略和执行模块直接使用。网关不导入具体策略，期现的短债基准和跨平台的收益判断仍由各自策略负责。
+
+`settings.py` 复用日程字段。各服务在自己的模块中定义 `DailyNotice` 的名称、标题、类别和手机保留时长。`notifications/digest_delivery.py` 负责日期编号和分条投递。每日通知与备忘录在读取内容前检查当日编号，跨日丢弃自动消息，手动发送使用独立编号。两套 IPO 服务各自负责采集、存档和入队时机。
 
 策略产生交易意图，风控负责放行或拦截，网关负责券商通信；通知服务订阅执行结果，不在策略内直接调用推送 API。实际引入风控时统一接入执行路径，避免不同策略漏检。
 
@@ -37,11 +41,13 @@ Python 包采用源码可编辑安装。应用日志和后台进程的标准输�
 
 每日通知通过 `cli.py` 进入 `notifications/daily_digest.py`。IPO 由 `data/ipo_calendar.py` 通过 `data/opend.py` 读取港美近期名单，内地暂用东方财富日历以保留北交所覆盖，`notifications/ipo_digest.py` 按日程生成摘要，不判断投资价值；其他名单和重点仍取自用户配置。`data/digest_quotes.py` 负责 OpenD/HTTP 行情及时间、币种校验，支持 FRED 指数与美债正式 API（需密钥），不依赖交易网关；通知模块负责固定格式、定时和每日去重。推送原文直接保存在独立的 `notifications/daily-digest` 通知账本，看板只读原文并提供 IPO 源站链接；完整 IPO 查询按需重取当前来源（OpenD 不保证完整历史），不另建行情数据库。操作见[每日通知手册](runbooks/每日通知.md)。
 
-独立 IPO 评估通过 `cli.py` 的 `ipo-watch` 入口运行。`data/cibo.py` 保留 Cibo 原始响应，`data/ipo_valuation.py` 查询汇率、富途行业及成分股快照和分页估值；个股行业缺失时用 Cibo 招股行业名称精确匹配富途行业目录，无法唯一匹配不猜测；`strategies/ipo_peers.py` 先按市值比例距离筛选同规模同行，再分别取有效 PE、PS 中位数。`strategies/ipo_config.py` 从同一 `setting.toml` 的 `[ipo.valuation]` 读取规则：默认市值 0.5～2 倍、最多 10 家、每项至少 3 个有效样本。行业缺失或有效样本不足时消息显示 `None`，详细记录保留缺失原因，不扩大范围或回退固定值；显式固定模式仍可使用。全局模式优先于逐股倍数，财务、分配与汇率仍逐股处理。同行 TTM 与新股完整年度的口径差异、所选样本、行情时间及计算输入均留档，避免配置变化后无法复算。`strategies/ipo_hk.py` 用确定性公式计算平均获配率、估值及中一手净利润。财报明确区分归母与总利润、完整年度与中期、币种与单位，缺失输入只阻止受影响的结果。预测使用孖展模块的 `forecast_final_multiple`，不混用 Cibo 模型中位数。美股、A 股共享候选记录和评估入口，尚无规则时显示待导入。
+独立 IPO 评估通过 `cli.py` 的 `ipo-watch` 入口运行。`data/cibo.py` 保留 Cibo 原始响应，`data/ipo_valuation.py` 查询汇率、富途行业及成分股快照和分页估值；个股行业缺失时用 Cibo 招股行业名称精确匹配富途行业目录，无法唯一匹配不猜测；`strategies/ipo_peers.py` 先按市值比例距离筛选同规模同行，再分别取有效 PE、PS 中位数。`strategies/ipo_config.py` 从 `ipo.toml` 的 `[ipo.valuation]` 读取规则：默认市值 0.5～2 倍、最多 10 家、每项至少 3 个有效样本。行业缺失或有效样本不足时消息显示 `None`，详细记录保留缺失原因，不扩大范围或回退固定值；显式固定模式仍可使用。全局模式优先于逐股倍数，财务、分配与汇率仍逐股处理。同行 TTM 与新股完整年度的口径差异、所选样本、行情时间及计算输入均留档，避免配置变化后无法复算。`strategies/ipo_hk.py` 用确定性公式计算平均获配率、估值及中一手净利润。财报明确区分归母与总利润、完整年度与中期、币种与单位，缺失输入只阻止受影响的结果。预测使用孖展模块的 `forecast_final_multiple`，不混用 Cibo 模型中位数。美股、A 股共享候选记录和评估入口，尚无规则时显示待导入。
 
 `notifications/ipo_watch.py` 管理独立日程、SQLite 评估记录和已有通知队列。先保存输入与评估，再按本地日期的稳定标识入队；中断后从通知队列判断是否已发布，不因重启或配置变化重复生成当天推送。传输超时沿用现有重试语义，不承诺设备端严格一次。原始响应保留 7 天，定时/手动发送的标准化计算输入、结果及假设长期保留；普通预览保留 7 天。完整历史响应不会混入实时计算。`scripts/ipo_watch.py` 仅安装和管理 LaunchAgent；本功能不访问交易账户或提交订单。操作见[港股 IPO 手册](runbooks/港股IPO.md)。
 
 mac备忘录通过 `cli.py` 的 `mac-notes` 入口运行；`data/mac_notes.py` 使用本机 Notes 的 AppleScript 只读接口，按唯一 ID 或标题及可选账户、文件夹定位，仅提取纯文本。`notifications/mac_notes.py` 独立读取 `daily-digest.toml` 的 `[mac_notes]`，每日生成标题为“mac备忘录”的通知，状态在 `services/mac-notes/main/`，独立队列在 `services/notifications/mac-notes/`。两个日程只共用配置文件，不共享开关、日期编号或消息正文；每日行情加载器允许此配置节但不校验其业务字段，防止备忘录配置错误影响行情通知。长文沿用原子分条入队；读取失败不占用日期编号，跨午夜结果丢弃。Mac 休眠后恢复只补当天，自动队列消息在 1 小时或午夜先到时过期。操作见[mac备忘录手册](runbooks/mac备忘录.md)。
+
+“港股IPO2”由 `notifications/ipo_watch2.py` 独立采集和发送，`data/ipo_history.py` 保存发行轮次、来源时间、首次可用时间和修订。原评估数据库仅以只读方式备份、导入，新记录放入 `services/ipo-watch2/main/history.sqlite3`。新开关在 `[ipo_history]`，复用原 `[ipo.watch]` 的推送时刻，不修改原策略。`Notification.attachment_path` 可选地引用已持久化的 PNG，队列保存不可变路径，失败后重开同一附件重试；旧通知省略该字段。详见[运行手册](runbooks/港股IPO2.md)。
 
 ## 运行数据目录：长期约定
 
@@ -81,13 +87,16 @@ var/
 
 ## 全局配置与服务接口
 
-应用配置位于 `configs/local/`：`setting.toml` 保存用户及策略设定，`daily-digest.toml` 保存每日通知，`api.toml` 保存接入配置。模板为 `configs/examples/` 下三个同名文件。`settings.section` 统一读取，消费方保留各自校验；缺少必需配置时报错，不回退到旧文件。环境变量凭据覆盖规则沿用原网关行为。
+应用配置位于 `configs/local/`：`setting.toml` 保存用户及策略设定，`ipo.toml` 集中保存 IPO一、IPO二和每日通知 IPO 日历，`daily-digest.toml` 保存每日行情通知，`api.toml` 保存接入配置。模板为 `configs/examples/` 下四个同名文件。`settings.section` 统一读取，消费方保留各自校验；缺少必需配置时报错，不回退到旧文件。环境变量凭据覆盖规则沿用原网关行为。
+
+外部 HTTP 客户端通过 `network.py` 统一使用 `api.toml` 的全局代理配置 `[network].proxy`。自动模式按进程共享已验证的代理，连接失败后下次请求重新识别，避免后台启动环境缺失或变化导致直连失败。代理只作用于对应 HTTP Session，本机 OpenD 和看板不受影响；不新增请求重试，特别是不重发结果未知的订单。币安 SDK 通过自有网关配置其共享 Session，不修改上游依赖。全局代理配置见[网络代理手册](runbooks/网络代理.md)。
 
 `PerformanceService.strategies()` 列出策略身份，`history(id, start=None, end=None)` 返回币种、原始本金、最新累计盈亏、估值状态和区间历史。身份包含策略/环境/实例；区间只裁剪历史，不重置本金或把当前汇总当成区间收益。各适配器沿用原账本，HTTP 层不采行情、不下单。当前接入期现、BTC 跨平台和 PAXG 纸上盘；NVDA 验证策略已退役，IPO 是评估服务而非成交策略，不展示虚构盈亏。
 
 所有看板共享 `/performance`、`/api/strategies`、`/api/performance?strategy=...&start=...&end=...`，时间单位为 Unix 毫秒。没有分配本金时仍返回累计盈亏历史，权益留空。
 
 `monitoring/services.py` 统一 LaunchAgent 配置、状态、启动、停止和重启；现有脚本保留为薄入口。`restart` 读取原安装清单，保留交易合约与截止时间；`start` 才按参数建立运行计划。
+`scripts/services.py stop-all` 按注册的服务逐个卸载本项目 LaunchAgent，并按已登记的服务命令停止 worker；launchd 操作失败时明确返回失败，避免 KeepAlive 服务被误报为已停止。
 
 ## 策略看板与权益采样
 
@@ -107,4 +116,4 @@ var/
 
 通知服务通过 `build_service(database, config)` 显式指定自己的持久队列，配置仅提供共享通道凭据和保留策略；不依赖已退役的 NVDA 账户别名。跨平台执行与历史估值通过 `cross_orders.movements` 共用成交现金流运算，后者仍要求手续费币种有估值依据。
 
-每日/IPO/mac备忘录的 `--config` 选定业务文件，关联 API 使用同目录 `api.toml`，通知总开关和默认类别保留期使用同目录 `setting.toml`。mac备忘录的过期秒数按用户要求独立放在 `daily-digest.toml` 的 `[mac_notes].retention_seconds`。OpenD 的 `host`/`port` 放在 API 文件的 `[opend]`，Cibo 代理在 `[providers.cibo]`；历史评估不记录 API 凭据。
+每日/mac备忘录的 `--config` 选定 `daily-digest.toml`，IPO一/IPO二选定 `ipo.toml`；每日通知的 IPO 日历也从同目录 `ipo.toml` 读取。关联 API 使用同目录 `api.toml`，通知总开关和默认类别保留期使用同目录 `setting.toml`。mac备忘录的过期秒数按用户要求独立放在 `daily-digest.toml` 的 `[mac_notes].retention_seconds`。OpenD 的 `host`/`port` 放在 API 文件的 `[opend]`，Cibo 统一使用全局代理配置 `[network].proxy`；历史评估不记录 API 凭据。

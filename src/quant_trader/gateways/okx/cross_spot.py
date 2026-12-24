@@ -1,16 +1,14 @@
 """USDT spot orders in the OKX simulated account."""
 from quant_trader.gateways.okx.basis_demo import DemoGateway
-from quant_trader.strategies.btc_basis import dec
+from quant_trader.validation import dec, reject_if
 
 
 class OKXSpot:
     def __init__(self, asset):
-        self.asset = asset
-        self.symbol = asset + "-USDT"
+        self.asset, self.symbol = asset, asset + "-USDT"
         self.g = DemoGateway(None)
 
-    def account_id(self):
-        return str(self.g.api("account/config")[0]["uid"])
+    def account_id(self): return str(self.g.api("account/config")[0]["uid"])
 
     def balances(self):
         rows = self.g.api("account/balance", {"ccy": self.asset+",USDT"})[0]["details"]
@@ -20,8 +18,7 @@ class OKXSpot:
         rows = self.g.api("account/instruments", {"instType": "SPOT", "instId": self.symbol})
         row = next((r for r in rows if r["instId"] == self.symbol and r["state"] == "live"
                     and r["quoteCcy"] == "USDT" and "USDT" in r["tradeQuoteCcyList"]), None)
-        if not row:
-            raise ValueError("OKX 模拟账户未挂牌 " + self.symbol)
+        reject_if(not row, "OKX 模拟账户未挂牌 " + self.symbol)
         cfg = self.g.api("account/config")[0]
         self.mode = "cross" if cfg["acctLv"] in ("3", "4") else "cash"
         grouped = self.g.api("account/trade-fee", {"instType":"SPOT", "groupId":row["groupId"]})
@@ -30,8 +27,7 @@ class OKXSpot:
                     step=dec(row["lotSz"]), minimum=dec(row["minSz"]), min_value=0,
                     tick=dec(row["tickSz"]))
 
-    def book(self):
-        return self.g.book(self.symbol)
+    def book(self): return self.g.book(self.symbol)
 
     def place(self, side, qty, price, cid):
         return self.g.api("trade/order", body=dict(instId=self.symbol, tdMode=self.mode,
@@ -40,8 +36,7 @@ class OKXSpot:
 
     def status(self, side, cid, *, include_fills=True):
         row = self.g.api("trade/order", {"instId":self.symbol, "clOrdId":cid})[0]
-        if row["clOrdId"] != cid or row["instId"] != self.symbol or row["side"] != side:
-            raise ValueError("OKX 回报身份不匹配")
+        reject_if(row["clOrdId"] != cid or row["instId"] != self.symbol or row["side"] != side, "OKX 回报身份不匹配")
         return dict(order=row["ordId"], state=row["state"], qty=dec(row["accFillSz"]),
                     quote=dec(row["avgPx"] or 0)*dec(row["accFillSz"]),
                     fee=-dec(row["fee"]) if row.get("fee") not in (None, "") else None,
@@ -61,11 +56,9 @@ class OKXSpot:
                    or f["side"] != side for f in page):
                 raise ValueError("OKX 成交明细身份不匹配")
             rows.extend(page)
-            if len(page) < 100:
-                break
+            if len(page) < 100: break
             cursor = page[-1]["billId"]
-            if cursor == after:
-                raise ValueError("OKX 成交明细分页未前进")
+            reject_if(cursor == after, "OKX 成交明细分页未前进")
             after = cursor
         return [(f["tradeId"], dec(f["fillSz"]), dec(f["fillPx"])*dec(f["fillSz"]),
                  f["feeCcy"], -dec(f["fee"])) for f in rows]

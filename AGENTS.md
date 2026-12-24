@@ -22,8 +22,8 @@
 | `src/quant_trader/backtesting/` | 回测装配与评估 |
 | `scripts/` | 服务和看板薄入口，不承载核心业务 |
 | `tests/` | 核心离线验收及共用夹具，覆盖执行恢复、资金隔离、通知持久化、配置与估值 |
-| `configs/examples/` | setting.toml、daily-digest.toml、api.toml 三份无密钥模板 |
-| `configs/local/` | 三份同名本机配置；用户设定、每日通知、API 接入分开，不提交 Git |
+| `configs/examples/` | setting.toml、ipo.toml、daily-digest.toml、api.toml 四份无密钥模板 |
+| `configs/local/` | 四份同名本机配置；用户设定、IPO、每日通知、API 接入分开，不提交 Git |
 | `docs/runbooks/` | 各项配置的获取、写入手册、启动、排障、验收手册 |
 | `docs/incidents/` | 故障记录，保留发生时的路径和命令 |
 | `research/` | 实验与 Notebook |
@@ -46,9 +46,11 @@
 
 扫描明细保留 7 天，每日汇总长期保存。不要重建旧顶层目录、设置双写或从目录是否存在猜测账本位置。迁移快照置于项目的 `.runtime-backups/`（不进 Git），不作为运行数据源。完整设计见[长期目录约定](docs/architecture.md#运行数据目录长期约定)。
 
-每日通知的原文和投递状态存于 `services/notifications/daily-digest/notifications.sqlite3`，独立后台启动清单存于 `services/daily-digest/main/`；看板只读原文。港美 IPO 通过 OpenD 查询近期名单，内地 IPO 暂由东方财富日历采集（保留北交所覆盖）；股票可用 OpenD 快照，FRED 指数/美债 API 需独立密钥，其他名单、市场范围和重点标记由用户在 `configs/local/daily-digest.toml` 维护；仅按日程展示，不实现投资分类、评级或申购判断。
+每日通知的原文和投递状态存于 `services/notifications/daily-digest/notifications.sqlite3`，独立后台启动清单存于 `services/daily-digest/main/`；看板只读原文。港美 IPO 通过 OpenD 查询近期名单，内地 IPO 暂由东方财富日历采集（保留北交所覆盖）；股票可用 OpenD 快照，FRED 指数/美债 API 需独立密钥，其他名单由用户在 `configs/local/daily-digest.toml` 维护；IPO 日历的市场范围和重点标记在 `configs/local/ipo.toml` 的 `[ipo_calendar]`；仅按日程展示，不实现投资分类、评级或申购判断。
 
-独立 IPO 盯盘由 `data/cibo.py` 采集港股发行与孖展数据，`data/ipo_valuation.py` 从富途取得行业、成分股、行情及估值并补充汇率，`strategies/ipo_peers.py` 按市值比例差距筛选同行、分别计算有效 PE/PS 中位数，`strategies/ipo_hk.py` 按喵喵规则评估，`notifications/ipo_watch.py` 负责日程、记录与推送。主配置为 `configs/local/setting.toml` 的 `[ipo]`，同行规则内联在 `[ipo.valuation]`；默认取同业、市值 0.5～2 倍范围内最近的最多 10 家，PE/PS 各至少 3 个有效样本，财报和发行数据逐股读取；个股行业缺失时以 Cibo 行业名称精确匹配富途目录；行业或样本仍缺失时消息显示 `None`，不回退固定倍数（旧固定模式仅在显式配置时使用），不创建 Cibo 密钥配置。评估与原始资料在 `services/ipo-watch/main/evaluations.sqlite3`，原始响应保留 7 天，定时/手动发送评估摘要长期保留；通知队列在 `services/notifications/ipo-watch/`。均由 `runtime_paths.py` 定位。美股和 A 股复用日历采集入口，未提供本市场规则时记录待导入，不套用港股规则。启动见 [港股 IPO 手册](docs/runbooks/港股IPO.md)。
+独立 IPO 盯盘由 `data/cibo.py` 采集港股发行与孖展数据，`data/ipo_valuation.py` 从富途取得行业、成分股、行情及估值并补充汇率，`strategies/ipo_peers.py` 按市值比例差距筛选同行、分别计算有效 PE/PS 中位数，`strategies/ipo_hk.py` 按喵喵规则评估，`notifications/ipo_watch.py` 负责日程、记录与推送。IPO一主配置为 `configs/local/ipo.toml` 的 `[ipo]`，同行规则内联在 `[ipo.valuation]`；默认取同业、市值 0.5～2 倍范围内最近的最多 10 家，PE/PS 各至少 3 个有效样本，财报和发行数据逐股读取；个股行业缺失时以 Cibo 行业名称精确匹配富途目录；行业或样本仍缺失时消息显示 `None`，不回退固定倍数（旧固定模式仅在显式配置时使用），不创建 Cibo 密钥配置。评估与原始资料在 `services/ipo-watch/main/evaluations.sqlite3`，原始响应保留 7 天，定时/手动发送评估摘要长期保留；通知队列在 `services/notifications/ipo-watch/`。均由 `runtime_paths.py` 定位。美股和 A 股复用日历采集入口，未提供本市场规则时记录待导入，不套用港股规则。启动见 [港股 IPO 手册](docs/runbooks/港股IPO.md)。
+
+“港股IPO2”使用独立的 `notifications/ipo_watch2.py` 与 `data/ipo_history.py`，只留存发行资料、孖展及人工复盘，推送发行供给和孖展 PNG，不加载原 IPO 估值或交易规则。IPO二开关为 `ipo.toml` 的 `[ipo_history].enabled`，发送时间、时区及代码范围读取同文件 `[ipo.watch]`。新库及图片在 `services/ipo-watch2/main/`，通知队列在 `services/notifications/ipo-watch2/`；原库仅只读备份、导入，不写入。采集为 12 小时一次，临近截止 1 小时一次。图片附件为可选通知字段，旧文字通知保持原发送方式。操作见 [港股IPO2 手册](docs/runbooks/港股IPO2.md)。
 
 看板共用 `monitoring/http.py` 与 `monitoring/html.py`，保留扫描、处置及成交明细；只读请求不启动采样器。
 
@@ -78,6 +80,13 @@
 - 改动后运行相关离线测试；环境限制须如实记录，不将发送接口成功等同于设备收到通知。
 - 目录职责调整时更新本文；架构说明保留设计原因与兼容限制，避免维护两份互相矛盾的约定。
 
+## 网络与代理
+
+- 所有外部网络请求（行情、IPO、券商 REST/SDK、推送，以及以后新增的 WebSocket）都必须配置并验证代理。代理统一配置在 `configs/local/api.toml` 的 `[network]` 节，各服务共用，同时更新无密钥模板；不得只依赖终端环境变量或启动脚本临时注入。
+- HTTP 代理设置复用 `network.py`，显式配置优先于环境变量；只有确认需要直连时才配置空字符串。本机 OpenD、localhost/127.0.0.1/::1 看板及本地 IPC 保持直连，不设置全进程代理来代替客户端配置。
+- 新增或修改网络入口时，检查所有调用路径（定时、手动、SDK、复用采集器）是否实际使用代理。清除代理环境变量后做只读联网验证，覆盖真实数据解析，并按需重启受影响进程、核对心跳。不得用下单或重复推送验证代理；请求失败不得改变原有订单核对及重试语义。
+- 代理地址不得硬编码在业务代码，代理凭据不得写入日志、报告或提交 Git。全局代理配置见 [网络代理手册](docs/runbooks/网络代理.md)。
+
 ## 用户偏好
 
 - 沟通简洁：先说明功能实现后的效果，再给出技术或金融方案建议。
@@ -86,5 +95,3 @@
 - 套利看板顶部仅显示策略总盈亏，下方显示策略资金权益曲线（X 轴为时间，Y 轴为资金额），仅统计分配给该策略的资金；期现端口 18765，跨平台端口 18766，每日通知独立端口 18777。
 - 修改代码后，自动重启受影响的进程。
 - 测试类代码保持克制：优先覆盖关键业务逻辑、交易风险和已发现的缺陷，避免重复测试、机械复刻实现或为简单改动堆砌测试。
-
-每日/IPO/mac备忘录的 `--config` 选定业务文件，关联 API 使用同目录 `api.toml`，通知总开关及默认类别保留期使用同目录 `setting.toml`。mac备忘录的手机保留期按用户要求独立配置在 `daily-digest.toml` 的 `[mac_notes].retention_seconds`，入队时保存到消息并优先于类别默认值；`0` 表示长期保留。OpenD 的 `host`/`port` 放在 API 文件的 `[opend]`，Cibo 代理在 `[providers.cibo]`；历史评估不记录 API 凭据。

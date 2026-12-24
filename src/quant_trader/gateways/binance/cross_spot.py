@@ -1,17 +1,15 @@
 """Binance Spot Demo Trading adapter for a paired FOK order."""
 from quant_trader.gateways.binance.account import client, payload
 from quant_trader.gateways.binance.spot import read_depth
-from quant_trader.strategies.btc_basis import dec
+from quant_trader.validation import dec
 
 
 class BinanceSpot:
     def __init__(self, asset):
-        self.asset = asset
-        self.symbol = asset + "USDT"
+        self.asset, self.symbol = asset, asset + "USDT"
         self.api = client("demo")
 
-    def account_id(self):
-        return str(payload(self.api.get_account())["uid"])
+    def account_id(self): return str(payload(self.api.get_account())["uid"])
 
     def balances(self, account=None):
         account = account or payload(self.api.get_account())
@@ -25,15 +23,13 @@ class BinanceSpot:
         filters = {r["filterType"]:r for r in row["filters"]}
         commissions = payload(self.api.account_commission(symbol=self.symbol))
         groups = [commissions[k] for k in ("standardCommission","specialCommission","taxCommission")]
-        rates = {s:sum(dec(g["taker"])+dec(g[extra]) for g in groups)
-                 for s, extra in (("buy","buyer"), ("sell","seller"))}
+        rates = {s:sum(dec(g["taker"])+dec(g[extra]) for g in groups) for s, extra in (("buy","buyer"), ("sell","seller"))}
         return dict(account=str(account["uid"]), balance=self.balances(account), fees=rates,
                     step=dec(filters["LOT_SIZE"]["stepSize"]), minimum=dec(filters["LOT_SIZE"]["minQty"]),
                     min_value=dec((filters.get("NOTIONAL") or filters["MIN_NOTIONAL"])["minNotional"]),
                     tick=dec(filters["PRICE_FILTER"]["tickSize"]))
 
-    def book(self):
-        return read_depth(self.symbol, self.api)
+    def book(self): return read_depth(self.symbol, self.api)
 
     def place(self, side, qty, price, cid):
         return payload(self.api.new_order(symbol=self.symbol, side=side.upper(), type="LIMIT",
@@ -53,5 +49,4 @@ class BinanceSpot:
         if any(str(f["orderId"]) != str(order_id) or f["symbol"] != self.symbol
                or f["isBuyer"] != (side == "buy") for f in rows):
             raise ValueError("币安成交明细身份不匹配")
-        return [(f["id"], dec(f["qty"]), dec(f["quoteQty"]), f["commissionAsset"],
-                 dec(f["commission"])) for f in rows]
+        return [(f["id"], dec(f["qty"]), dec(f["quoteQty"]), f["commissionAsset"], dec(f["commission"])) for f in rows]

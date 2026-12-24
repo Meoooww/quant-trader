@@ -3,7 +3,9 @@ from decimal import ROUND_DOWN
 
 from quant_trader.execution.basis_ledger import client_id
 from quant_trader.gateways.okx.basis_demo import DemoError, now_ms
-from quant_trader.strategies.btc_basis import dec, number, positive, sweep, treasury
+from quant_trader.market import sweep
+from quant_trader.strategies.btc_basis import treasury
+from quant_trader.validation import dec, number, positive
 
 ENTRY_MS = 5000
 ESCALATION_MS = 15000
@@ -34,35 +36,44 @@ def fresh(book, plan):
     return 0 <= now_ms() - int(book["ts"]) <= plan["max_age_ms"]
 
 
+def opening_hedge(gateway, state, deadline):
+    """Check the first spot fill against the hedge limit price and Treasury return."""
+    p, hedge = state.plan, state.exposure
+    mult = positive(p["btc_per_contract"])
+    unit = mult * positive(p["contract_step"])
+    target = (hedge / unit).to_integral_value(rounding=ROUND_DOWN) * unit
+    if p.get("residual_price_usd"):
+        tail = (hedge - target) * positive(p["residual_price_usd"])
+        if tail < dec(p["residual_tolerance_usd"]):
+            hedge = target
+    qty = hedge / mult
+    if not on_grid(qty, p["contract_min"], p["contract_step"]):
+        return None
+    book = gateway.book(p["contract"])
+    depth, _, bid = sweep(book["bids"], hedge, mult, reverse=True)
+    if not fresh(book, p) or depth < hedge:
+        return None
+
+    sale = bid * hedge
+    costs = (state.fees + abs(state.spot_flow) * dec(p["spot_rate"]) +
+             sale * (dec(p["future_rate"]) + dec(p["delivery_rate"])))
+    net = (sale + state.spot_flow - costs) * dec(p["fx"])
+    bond = treasury(dec(p["capital"]) * dec(p["fx"]), p["rate"], state.start, p["expiry"])
+    if net > bond and now_ms() < deadline:
+        return "future", "sell", qty, bid, "ioc", "hedge"
+    return None
+
+
 def next_action(gateway, state, deadline):
     """Called only with reconciled inventory, terminal originals and no live orders."""
-    p = state.plan
-    delta = state.exposure
+    p, delta = state.plan, state.exposure
     if not delta:
         return None, ""
     spot_long = delta > 0
-    opening = (spot_long and p.get("execution") == "spot-first" and len(state.orders) == 1
-               and now_ms() < min(deadline, p["expiry"]))
-    if opening:
-        hedge = delta
-        unit = positive(p["btc_per_contract"]) * positive(p["contract_step"])
-        target = (delta / unit).to_integral_value(rounding=ROUND_DOWN) * unit
-        if (p.get("residual_price_usd") and
-                (delta - target) * positive(p["residual_price_usd"]) < dec(p["residual_tolerance_usd"])):
-            hedge = target
-        qty = hedge / positive(p["btc_per_contract"])
-        if on_grid(qty, p["contract_min"], p["contract_step"]):
-            book = gateway.book(p["contract"])
-            depth, _, bid = sweep(book["bids"], hedge, positive(p["btc_per_contract"]), reverse=True)
-            if fresh(book, p) and depth >= hedge:
-                # Use the guaranteed limit price, actual outlay/fees and remaining estimated costs.
-                sale = bid * hedge
-                costs = (state.fees + abs(state.spot_flow) * dec(p["spot_rate"]) +
-                         sale * (dec(p["future_rate"]) + dec(p["delivery_rate"])))
-                net = (sale + state.spot_flow - costs) * dec(p["fx"])
-                bond = treasury(dec(p["capital"]) * dec(p["fx"]), p["rate"], state.start, p["expiry"])
-                if net > bond and now_ms() < min(deadline, p["expiry"]):
-                    return ("future", "sell", qty, bid, "ioc", "hedge"), "按现货净成交量对冲"
+    if spot_long and p.get("execution") == "spot-first" and len(state.orders) == 1:
+        cutoff = min(deadline, p["expiry"])
+        if now_ms() < cutoff and (hedge := opening_hedge(gateway, state, cutoff)):
+            return hedge, "按现货净成交量对冲"
 
     leg, side = ("spot", "sell") if spot_long else ("future", "buy")
     unit = dec(1) if spot_long else positive(p["btc_per_contract"])
@@ -71,7 +82,7 @@ def next_action(gateway, state, deadline):
     qty = (abs(delta) / unit / step).to_integral_value(rounding=ROUND_DOWN) * step
     if qty < positive(p[prefix + "_min"]):
         return None, "剩余敞口低于最小可交易量"
-    book = gateway.book(p["spot" if spot_long else "contract"])
+    book = gateway.book(p[prefix])
     if (not fresh(book, p) or not book.get("asks") or not book.get("bids") or
             positive(book["bids"][0][0]) > positive(book["asks"][0][0])):
         return None, "等待有效退出盘口"

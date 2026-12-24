@@ -2,8 +2,7 @@
 from datetime import datetime
 from decimal import Decimal
 from html import escape
-import json
-import time
+import json, time
 from quant_trader.storage import database as connect_database
 from quant_trader.runtime_paths import PATHS
 from quant_trader.monitoring.basis_performance import performance
@@ -18,14 +17,12 @@ def time_text(seconds):
     return datetime.fromtimestamp(seconds).astimezone().strftime("%m-%d %H:%M:%S")
 
 
-def usd(value, digits=2):
-    return "—" if value is None else f"{Decimal(str(value)):,.{digits}f}"
+def usd(value, digits=2): return "—" if value is None else f"{Decimal(str(value)):,.{digits}f}"
 
 
 def render_page(state):
     account = str(state.get("uid",""))
-    if not account.isdigit():
-        return
+    if not account.isdigit(): return
     db_path = PATHS.basis_demo(account)
     with connect_database(db_path, readonly=True) as db:
         db.execute("BEGIN")
@@ -47,8 +44,7 @@ def render_page(state):
         decision_rows.append((time_text(ts/1000), gross or "—", qty if sizing else "—",usd(decision.get("edge_usd"),6),("已跳过，未下单。" + decision["reason"] if decision["reason"] else "生成委托")))
     fill_rows = []
     for ts,data,order_data in fills:
-        fill = json.loads(data)
-        order = json.loads(order_data) if order_data else {}
+        fill, order = json.loads(data), json.loads(order_data) if order_data else {}
         leg = order.get("leg")
         action = {("spot","buy"):"现货买入", ("spot","sell"):"现货卖出",
                   ("future","sell"):"期货卖出开空", ("future","buy"):"期货买回平空"}.get((leg,order.get("side")), "方向待核对")
@@ -77,8 +73,7 @@ def render_page(state):
 
 def render(directory, state):
     content = render_page(state)
-    if content is None:
-        return
+    if content is None: return
     path = directory/"dashboard.html"
     tmp = path.with_suffix(".tmp.html")
     tmp.write_text(content, encoding="utf-8")

@@ -15,6 +15,7 @@ binance-spot = ["binance-sdk-spot==14.0.0"]
 okx-demo = ["vnpy_okx==2026.6.10", "requests>=2.32,<3"]
 notifications = ["requests>=2.32,<3"]
 ipo = ["requests>=2.32,<3"]
+ipo-history = ["requests>=2.32,<3", "matplotlib>=3.9,<4"]
 
 [project.scripts]
 quant-trader = "quant_trader.cli:main"

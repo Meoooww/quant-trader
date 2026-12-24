@@ -4,7 +4,8 @@ A recovery never replaces the original order or reuses its client order ID.
 All consumers count each exchange order exactly once.
 """
 
-from quant_trader.strategies.btc_basis import dec
+from quant_trader.validation import dec, reject_if
+from quant_trader.storage import read_json
 
 
 def entries(record):
@@ -15,8 +16,7 @@ def entries(record):
     for reference, side, row in orders:
         key = (record["plan"][side], str(row["order"])) if row and row.get("order") else None
         if key is not None:
-            if key in seen:
-                raise ValueError("重复交易所订单编号")
+            reject_if(key in seen, "重复交易所订单编号")
             seen.add(key)
         yield reference, side, row
 
@@ -37,10 +37,22 @@ def movements(asset, side, fills):
     delta, seen = {asset: dec(0), "USDT": dec(0)}, set()
     sign = 1 if side == "buy" else -1
     for identity, qty, amount, currency, fee in fills:
-        if str(identity) in seen:
-            raise ValueError("重复成交编号，需核对")
+        reject_if(str(identity) in seen, "重复成交编号，需核对")
         seen.add(str(identity))
         delta[asset] += sign * dec(qty)
         delta["USDT"] -= sign * dec(amount)
         delta[currency] = delta.get(currency, dec(0)) - dec(fee)
     return delta
+
+
+def journal(directory):
+    for path in sorted(directory.glob("*.json")):
+        yield path, read_json(path)
+
+
+def pending(directory):
+    return next((r for _, r in journal(directory) if r.get("state") == "attention"), None)
+
+
+def paper_plan(trade):
+    return next(plan for plan in trade["plans"] if plan["buy"] == trade["buy"])

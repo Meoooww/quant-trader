@@ -1,10 +1,10 @@
 """Read-only Cibo IPO data. Preserve source responses for reproducible estimates."""
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
-import re
-import time
+import re, time
 
 import requests
+from quant_trader.network import configure_proxy
 
 
 BASE_URL = "https://cibo.hk"
@@ -15,8 +15,7 @@ class CiboError(RuntimeError):
 
 
 def source_date(value):
-    if value in (None, "", 0, "0", "--"):
-        return None
+    if value in (None, "", 0, "0", "--"): return None
     text = str(value)
     for pattern in ("%Y%m%d", "%Y-%m-%d"):
         try:
@@ -35,15 +34,10 @@ class IpoCandidate:
 
 
 class Cibo:
-    def __init__(self, session=None, proxy="", interval=2.1, sleep=time.sleep, clock=time.monotonic):
-        self.session = session or requests.Session()
-        if proxy:
-            # Explicit proxy also works in LaunchAgents without shell environment.
-            self.session.trust_env = False
-            self.session.proxies.update({"http": proxy, "https": proxy})
+    def __init__(self, session=None, proxy=None, interval=2.1, sleep=time.sleep, clock=time.monotonic):
+        self.session = configure_proxy(session or requests.Session(), proxy)
         self.interval, self.sleep, self.clock = interval, sleep, clock
-        self.last_request = None
-        self.responses = {}
+        self.last_request, self.responses = None, {}
 
     def get(self, path):
         for attempt in range(3):
@@ -76,13 +70,11 @@ class Cibo:
 
     def candidates(self, today, days_ahead=31, codes=()):
         rows = self.get("/api/stocks").get("stocks")
-        if not isinstance(rows, list):
-            raise CiboError("Cibo 新股列表缺失")
+        if not isinstance(rows, list): raise CiboError("Cibo 新股列表缺失")
         result = {}
         for row in rows:
             code = row.get("code", "")
-            if not re.fullmatch(r"\d{5}", code):
-                continue
+            if not re.fullmatch(r"\d{5}", code): continue
             listing = source_date(row.get("listing_date"))
             if codes:
                 include = code in codes
@@ -93,21 +85,18 @@ class Cibo:
                 result[code] = IpoCandidate("HK", code, row.get("name_zh") or row.get("name") or code, listing)
         if codes:
             missing = set(codes) - set(result)
-            if missing:
-                raise CiboError("Cibo 找不到指定代码：" + ", ".join(sorted(missing)))
+            if missing: raise CiboError("Cibo 找不到指定代码：" + ", ".join(sorted(missing)))
             return [result[code] for code in codes]
         return sorted(result.values(), key=lambda item: (item.listing_date or date.max, item.code))
 
     def prospectus(self, code):
         payload = self.get(f"/api/stocks/{code}/prospectus")
-        if payload.get("stock_code") != code:
-            raise CiboError("Cibo 招股资料代码不匹配")
+        if payload.get("stock_code") != code: raise CiboError("Cibo 招股资料代码不匹配")
         return payload
 
     def predict(self, code):
         payload = self.get(f"/api/stocks/{code}/predict")
-        if payload.get("data", {}).get("stock_code") != code:
-            raise CiboError("Cibo 预测代码不匹配")
+        if payload.get("data", {}).get("stock_code") != code: raise CiboError("Cibo 预测代码不匹配")
         return payload
 
     def close(self):

@@ -21,8 +21,7 @@ class PerformanceService:
         for path in sorted(root.glob("cash-and-carry/demo/okx-*/basis.sqlite3")):
             instance = path.parent.name
             if instance.removeprefix("okx-").isdigit():
-                rows.append(dict(id=f"cash-and-carry/demo/{instance}",
-                                 name=f"BTC 期现套利 · {instance}", currency="USD"))
+                rows.append(dict(id=f"cash-and-carry/demo/{instance}", name=f"BTC 期现套利 · {instance}", currency="USD"))
         for env, asset in (("demo", "BTC"), ("paper", "PAXG")):
             instances = {"binance-okx-main"}
             instances.update(p.parent.name for p in root.glob(f"cross-spot/{env}/*/performance.sqlite3"))
@@ -31,14 +30,16 @@ class PerformanceService:
                                  name=f"{asset} 跨平台 · {env} · {instance}", currency="USDT"))
         return rows
 
-    def history(self, strategy, *, start=None, end=None):
+    @staticmethod
+    def validate_range(start=None, end=None):
         if any(value is not None and (type(value) is not int or value < 0) for value in (start, end)):
             raise ValueError("起止时间须为非负毫秒时间戳")
         if start is not None and end is not None and start > end:
             raise ValueError("起始时间不能晚于结束时间")
-        metadata = next((row for row in self.strategies() if row["id"] == strategy), None)
-        if metadata is None:
-            raise KeyError(strategy)
+
+    def history(self, strategy, *, start=None, end=None):
+        self.validate_range(start, end)
+        metadata = {row["id"]: row for row in self.strategies()}[strategy]
         name, env, instance = strategy.split("/")
         if name == "cash-and-carry":
             account = instance.removeprefix("okx-")
@@ -49,14 +50,12 @@ class PerformanceService:
         else:
             result = cross_performance.read("BTC" if env == "demo" else "PAXG", self.paths,
                                             instance=instance, full_history=True)
-        if result is None:
-            return dict(**metadata, performance=None)
+        if result is None: return dict(**metadata, performance=None)
         # Totals describe the latest valuation. Only history is range-filtered.
         # Keep the original baseline, even if the requested range starts later.
-        points = [dict(point, pnl=str(Decimal(point["value"]) - Decimal(result["budget"])))
-                  for point in result["points"]
-                  if (start is None or point["ts"] >= start) and (end is None or point["ts"] <= end)]
-        history = result.get("history", [dict(ts=p["ts"], equity=p["value"], pnl=p["pnl"]) for p in points])
-        history = [point for point in history
-                   if (start is None or point["ts"] >= start) and (end is None or point["ts"] <= end)]
+        def included(point):
+            return (start is None or start <= point["ts"]) and (end is None or point["ts"] <= end)
+        points = [dict(p, pnl=str(Decimal(p["value"]) - Decimal(result["budget"]))) for p in result["points"] if included(p)]
+        history = ([p for p in result["history"] if included(p)] if "history" in result else
+                   [dict(ts=p["ts"], equity=p["value"], pnl=p["pnl"]) for p in points])
         return dict(**metadata, performance=dict(result, points=points, history=history))

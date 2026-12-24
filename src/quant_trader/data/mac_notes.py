@@ -1,6 +1,6 @@
 """Read a uniquely selected Apple Note through the supported scripting interface."""
-import subprocess
-import sys
+import subprocess, sys
+from quant_trader.validation import reject_if
 
 
 SCRIPT = '''on run argv
@@ -35,10 +35,8 @@ end run
 
 
 def read_note(settings):
-    if not settings.has_content:
-        raise ValueError("请在 mac_notes 中填写 note_id 或 note_name")
-    if sys.platform != "darwin":
-        raise ValueError("mac备忘录读取需要 macOS")
+    reject_if(not settings.has_content, "请在 mac_notes 中填写 note_id 或 note_name")
+    reject_if(sys.platform != "darwin", "mac备忘录读取需要 macOS")
     try:
         result = subprocess.run(
             ["/usr/bin/osascript", "-e", SCRIPT, "--", settings.note_id, settings.note_name,
@@ -54,10 +52,8 @@ def read_note(settings):
                   "-1743": "未获备忘录自动化权限，请在系统设置的隐私与安全性中授权",
                   "-10827": "当前 macOS 会话无法访问 Notes 应用（-10827），请在已登录的 Mac 终端重试"}
         for marker, message in errors.items():
-            if marker in result.stderr:
-                raise ValueError(message)
+            reject_if(marker in result.stderr, message)
         raise ValueError("mac备忘录读取失败，请检查 Notes 状态和自动化权限")
     body = result.stdout.replace("\r\n", "\n").replace("\r", "\n").strip()
-    if not body:
-        raise ValueError("指定备忘录没有可推送的文字正文")
+    reject_if(not body, "指定备忘录没有可推送的文字正文")
     return body
